@@ -90,6 +90,7 @@ export function observe(f) {
   const w = all();
   const entry = w[keyOf(f)];
   if (!entry) return;
+  entry.tz ||= f.dep.tz; // entries saved before this field existed
   const next = snapshot(f);
   const lines = changes(entry.last, next, f);
   entry.last = next;
@@ -124,13 +125,16 @@ export function startWatcher() {
     for (const [key, entry] of Object.entries(all())) {
       // Prune in the flight's own calendar: entry.date is an airport-local day,
       // so a UTC cutoff would cut alerts a day early for western timezones.
-      if (entry.date < dayKey(Date.now() / 1000 - 2 * 86400, entry.tz ?? 'UTC')) {
+      // Entries saved before tz existed get one more cycle, so observe() can
+      // backfill it from a fetch before their expiry is judged.
+      if (entry.tz && entry.date < dayKey(Date.now() / 1000 - 2 * 86400, entry.tz)) {
         const w = all(); delete w[key]; save(w); continue; // a trip that's long over
       }
       if (Date.now() - (entry.last?.checked ?? 0) < CHECK_EVERY - 5_000) continue; // the open page just checked it
       try {
         const { f } = await fetchFlight(entry.n, { date: entry.date, from: entry.from, fresh: true });
         if (f) observe(f);
+        else if (!entry.tz) { const w = all(); delete w[key]; save(w); } // unfixable: prune by the old calendar
       } catch { /* offline: try again next minute */ }
     }
     setTimeout(tick, CHECK_EVERY);

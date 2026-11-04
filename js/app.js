@@ -183,7 +183,16 @@ async function loadCards(my, fresh) {
     try {
       const { f } = await fetchFlight(n, { date: r.date, from: r.from, fresh, gateHours: 12 });
       if (my === token && li.isConnected) {
-        if (f) li.innerHTML = cardHTML(r, f);
+        if (f) {
+          if (!r.date) { // entry saved by an older version: pin the day it shows
+            r.date = dayKey(f.dep.sched, f.dep.tz);
+            r.from = f.dep.iata;
+            const list = store.get('recent', []);
+            const at = list.findIndex(x => x.n === r.n);
+            if (at > -1) { list[at] = r; store.set('recent', list); }
+          }
+          li.innerHTML = cardHTML(r, f);
+        }
         else giveUp();
       }
     } catch { giveUp(); }
@@ -247,9 +256,9 @@ function homeView(iata, mode) {
   const filter = document.getElementById('filter');
   const more = document.getElementById('more');
   let pages = 1, total = 1, apt = null, visible = 20, lastOk = 0;
-  // A stable, minute-rounded lower bound keeps the board URL identical across
-  // loads, so the adapter's short-lived cache can actually hit.
-  const from = Math.floor((nowS() - 45 * 60) / 60) * 60;
+  // Minute-rounded so a pagination click shares the refresh's URL; slides
+  // forward on every refresh so long-lived tabs keep the window current.
+  let from = Math.floor((nowS() - 45 * 60) / 60) * 60;
 
   const applyFilter = () => {
     const q = filter.value.trim().toLowerCase();
@@ -275,6 +284,7 @@ function homeView(iata, mode) {
   };
 
   const load = async (fresh) => {
+    from = Math.floor((nowS() - 45 * 60) / 60) * 60; // keep the last few departed flights in view
     loadCards(my, fresh);
     let results;
     try {
@@ -312,7 +322,10 @@ function homeView(iata, mode) {
 
   more.addEventListener('click', async () => {
     visible += 20;
-    if (rowsEl.querySelectorAll('a.row').length >= visible || pages >= total) return applyFilter();
+    // While filtering, every loaded row is already shown, so a click must
+    // fetch the next page rather than just reveal cached ones.
+    const filtering = !!filter.value.trim();
+    if (pages >= total || (!filtering && rowsEl.querySelectorAll('a.row').length >= visible)) return applyFilter();
     more.disabled = true;
     const page = ++pages;
     try {
@@ -367,16 +380,20 @@ const flightUrl = (f, flights) => {
   return `?flight=${encodeURIComponent(f.number)}&date=${date}${legs > 1 ? `&from=${f.dep.iata}` : ''}`;
 };
 
-// Everything whose change the traveller needs to see; if a refresh matches on
-// all of it, the page keeps its DOM (and focus, and selection) and only the
-// "updated" line moves.
+// What a refresh is compared against, so an unchanged minute can leave the DOM
+// (and focus, and selection) alone and only the "updated" line moves.
+// sig() covers the selected flight's own plates; listSig() covers everything the
+// whole flight list feeds: the day strip, punctuality chart and history table.
 const sig = f => [
   f.state, f.divertedTo ?? '', f.dep.sched, f.dep.actual ?? '', f.dep.est ?? '',
   f.dep.gate ?? '', f.dep.terminal ?? '', f.dep.desk ?? '',
   f.arr.sched, f.arr.actual ?? '', f.arr.est ?? '', f.arr.gate ?? '', f.arr.terminal ?? '', f.arr.belt ?? '',
   f.aircraft.reg ?? '', f.aircraft.model ?? '', f.callsign ?? '', f.codeshares.join(','), f.airline?.name ?? '',
 ].join('|');
-const daysSig = flights => flights.map(g => dayKey(g.dep.sched, g.dep.tz)).join(',');
+const listSig = flights => flights.map(g => [
+  dayKey(g.dep.sched, g.dep.tz), g.state, g.divertedTo ?? '',
+  g.dep.actual ?? '', g.dep.est ?? '', g.arr.actual ?? '', g.arr.est ?? '', g.aircraft.reg ?? '',
+].join('|')).join(',');
 
 function flightView(number, date, from) {
   const my = token;
@@ -384,7 +401,7 @@ function flightView(number, date, from) {
   topSearch.elements.q.value = number;
   view.innerHTML = `<div class="loading-flight"><p class="plate-num">${esc(number)}</p><p>Finding ${esc(number)}…</p></div>`;
   let current = null;            // the flight on screen
-  let last = null;               // { flights, f, meta, daysSig } as last rendered
+  let last = null;               // { flights, f, meta, listSig, sig } as last rendered
   let map = null, mapLib = null; // moving map, loaded on first need
   let empty = 0;                 // "no flight found" replies, retried briefly
   const live = { pos: null, trail: null, at: 0, trailAt: 0 };
@@ -439,7 +456,14 @@ function flightView(number, date, from) {
     try {
       r = await fetchFlight(number, {
         date, from, fresh,
-        onList: (flights, f) => { if (my === token) { adopt(f); render(flights, f, { at: Date.now(), alias: flights.aliasOf }); } },
+        onList: (flights, f) => {
+          // First data of the visit (or replacing a saved/offline copy): show it
+          // fast, before gate lookups finish. Later refreshes wait for the full
+          // result so the no-op check below can decide whether to redraw.
+          if (my === token && (!last || last.meta.saved || last.meta.offline)) {
+            adopt(f); render(flights, f, { at: Date.now(), alias: flights.aliasOf });
+          }
+        },
       });
     } catch (e) {
       if (my !== token) return;
@@ -459,12 +483,14 @@ function flightView(number, date, from) {
     }
     empty = 0;
     adopt(r.f);
+    // last.sig is the signature as rendered; r.f is a fresh object that has just
+    // had the latest known gates merged in, so a difference means new information.
     const same = last && !last.meta.offline && !last.meta.saved &&
-      last.daysSig === daysSig(r.flights) && sig(last.f) === sig(r.f);
+      last.listSig === listSig(r.flights) && last.sig === sig(r.f);
     if (same) {
       // Nothing a traveller would notice has changed: leave the DOM (and any
       // selection or focus) alone and only move the updated-at stamp.
-      last = { flights: r.flights, f: r.f, meta: { at: Date.now(), alias: r.alias }, daysSig: last.daysSig };
+      last = { flights: r.flights, f: r.f, meta: { at: Date.now(), alias: r.alias }, listSig: last.listSig, sig: last.sig };
       const stamp = view.querySelector('#stamp');
       if (stamp) stamp.innerHTML = stampHTML(r.f);
       const source = view.querySelector('.source');
@@ -478,7 +504,9 @@ function flightView(number, date, from) {
   };
 
   const render = (flights, f, meta) => {
-    last = { flights, f, meta, daysSig: daysSig(flights) };
+    // Snapshot the signatures now: merge() mutates these objects in place, so
+    // comparing live objects would always look "unchanged".
+    last = { flights, f, meta, listSig: listSig(flights), sig: sig(f) };
     const scroller = view.querySelector('.days');
     const keep = scroller?.scrollLeft;
     view.innerHTML = flightHTML(flights, f, meta);
@@ -643,8 +671,10 @@ const fold = (id, title, hint, body) => `<details class="fold" id="${id}"${openF
 
 function recordHTML(flights) {
   const now = nowS();
+  // The lookup asks for at most 100 records over a bounded window, so this
+  // ceiling only matches the source's own cap — it never hides returned data.
   const done = flights.filter(f => (f.state === 'landed' && f.arr.actual) ||
-    ((f.state === 'canceled' || f.state === 'diverted') && f.dep.sched < now)).slice(-25);
+    ((f.state === 'canceled' || f.state === 'diverted') && f.dep.sched < now)).slice(-100);
   const past = flights.filter(f => f.dep.sched < now - 3600 && f.state !== 'scheduled').reverse();
   if (!past.length) return '';
   // Stats and chart cover the window shown, so the numbers match the bars.
@@ -658,7 +688,7 @@ function recordHTML(flights) {
   const hint = done.length >= 2 ? `${pct}% on time · ${usually}` : `${past.length} recent flight${past.length > 1 ? 's' : ''}`;
   return fold('record', 'Punctuality', hint, `${done.length >= 2 ? chartHTML(done, delays, onTime, median, pct) : ''}
     <h3>Recent flights</h3>
-    ${historyHTML(flights, past.slice(0, 25))}`);
+    ${historyHTML(flights, past.slice(0, 100))}`);
 }
 
 function chartHTML(done, delays, onTime, median, pct) {

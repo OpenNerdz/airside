@@ -124,8 +124,11 @@ function saveSnap(number, flights) {
 }
 
 // Boards only republish gate data every few minutes, and each gate check costs
-// two board requests, so lookups are paced per flight number no matter who asks.
+// two board requests, so lookups are paced per flight, day and leg. In between,
+// the last known gates are carried onto each fresh fetch, because list results
+// never carry them and a dropped gate would read as "no gate yet".
 const gateAt = new Map();
+const lastGates = new Map();
 const GATE_EVERY = 5 * 60_000;
 
 // Fetch a flight number, pick the day, add gates when the travel day is near, and
@@ -135,9 +138,13 @@ export async function fetchFlight(number, { date, from, fresh, gateHours = 36, o
   if (!flights.length) return { flights, f: null, alias: null };
   const f = pick(flights, date, from);
   onList?.(flights, f);
-  if (Math.abs(f.dep.sched - nowS()) < gateHours * 3600 && Date.now() - (gateAt.get(number) ?? 0) > GATE_EVERY) {
-    gateAt.set(number, Date.now());
-    try { merge(f, await src.gateInfo(f, { fresh })); } catch { /* gates are a bonus */ }
+  if (Math.abs(f.dep.sched - nowS()) < gateHours * 3600) {
+    const key = `${number}|${dayKey(f.dep.sched, f.dep.tz)}|${f.dep.iata}`;
+    if (Date.now() - (gateAt.get(key) ?? 0) > GATE_EVERY) {
+      gateAt.set(key, Date.now());
+      try { lastGates.set(key, await src.gateInfo(f, { fresh })); } catch { /* gates are a bonus */ }
+    }
+    if (lastGates.has(key)) merge(f, lastGates.get(key));
   }
   saveSnap(number, flights);
   return { flights, f, alias: flights.aliasOf ?? null };
