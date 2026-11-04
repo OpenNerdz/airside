@@ -10,9 +10,16 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:title" content="Airside">
 <meta property="og:description" content="Live flight status and airport boards. Fast, clean and free of ads.">
+<meta property="og:url" content="https://opennerdz.github.io/airside/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="preconnect" href="https://api.flightradar24.com" crossorigin>
+<link rel="preconnect" href="https://airside-live.netlify.app" crossorigin>
 <link rel="preload" href="fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/barlow-semi-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/barlow-semi-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
@@ -34,12 +41,12 @@
     </a>
     <form class="search search-top js-flight-search" id="top-search" role="search" hidden>
       <label class="sr-only" for="q-top">Flight number</label>
-      <input id="q-top" name="q" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="Flight number">
+      <input id="q-top" name="q" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="Flight number" list="flight-nums">
       <button aria-label="Track flight"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
     </form>
   </div>
 </header>
-<main id="view" class="wrap"><noscript><p class="problem">Airside needs JavaScript to fetch live flight data.</p></noscript></main>
+<main id="view" class="wrap" tabindex="-1"><noscript><p class="problem">Airside needs JavaScript to fetch live flight data.</p></noscript></main>
 <footer class="wrap foot">
   <p>All times are local to each airport. Live data comes from Flightradar24 and can lag behind airport screens, so check with your airline before you travel.</p>
 </footer>

@@ -145,12 +145,16 @@ async function listFlights(number, opts) {
 }
 
 // All known days for one flight number, oldest first. If the number is unknown
-// but uses a known ICAO airline code, retry with the IATA equivalent.
+// but uses a known ICAO airline code, retry with the IATA equivalent and stamp
+// the original number on the result so the page can say so.
 export async function findFlight(number, opts) {
   const flights = await listFlights(number, opts);
   if (flights.length) return flights;
   const alias = aliasOf(number);
-  return alias ? listFlights(alias, opts) : flights;
+  if (!alias) return flights;
+  const found = await listFlights(alias, opts);
+  if (found.length) found.aliasOf = number;
+  return found;
 }
 
 // One page of an airport's departures or arrivals, starting at `from` (Unix s).

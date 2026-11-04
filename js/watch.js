@@ -7,16 +7,14 @@ import { fetchFlight, store, airborne } from './flight.js';
 import { hm, lateness, dayKey } from './format.js';
 
 const CHECK_EVERY = 60_000;
-const listeners = new Set();
 
 const all = () => store.get('watch', {});
-const save = w => { store.set('watch', w); listeners.forEach(fn => fn()); };
+const save = w => store.set('watch', w);
 export const keyOf = f => `${f.number}|${dayKey(f.dep.sched, f.dep.tz)}|${f.dep.iata}`;
 export const isWatched = f => !!all()[keyOf(f)];
 export const watchedNumbers = () => new Set(Object.values(all()).map(w => w.n));
-export const onWatchChange = fn => listeners.add(fn);
 
-export const canNotify = () => 'Notification' in window && 'serviceWorker' in navigator;
+const canNotify = () => 'Notification' in window && 'serviceWorker' in navigator;
 export const notifyPermission = () => (canNotify() ? Notification.permission : 'unsupported');
 
 // What an alert compares between two checks.
@@ -26,7 +24,6 @@ function snapshot(f) {
     gate: f.dep.gate ?? null,
     terminal: f.dep.terminal ?? null,
     dep: f.dep.actual ?? f.dep.est ?? null,
-    arr: f.arr.actual ?? null,
     belt: f.arr.belt ?? null,
     checked: Date.now(),
   };
@@ -111,11 +108,10 @@ export async function toggle(f) {
     save(w);
     return false;
   }
-  w[key] = { n: f.number, date: dayKey(f.dep.sched, f.dep.tz), from: f.dep.iata, route: `${f.dep.iata} → ${f.arr.iata}`, last: snapshot(f) };
+  w[key] = { n: f.number, date: dayKey(f.dep.sched, f.dep.tz), tz: f.dep.tz, from: f.dep.iata, route: `${f.dep.iata} → ${f.arr.iata}`, last: snapshot(f) };
   save(w);
   if (notifyPermission() === 'default') {
     try { await Notification.requestPermission(); } catch { /* old browsers */ }
-    listeners.forEach(fn => fn());
   }
   return true;
 }
@@ -125,9 +121,12 @@ export function startWatcher() {
   if (started) return;
   started = true;
   const tick = async () => {
-    const stale = dayKey(Date.now() / 1000 - 2 * 86400, 'UTC');
     for (const [key, entry] of Object.entries(all())) {
-      if (entry.date < stale) { const w = all(); delete w[key]; save(w); continue; } // a trip that's long over
+      // Prune in the flight's own calendar: entry.date is an airport-local day,
+      // so a UTC cutoff would cut alerts a day early for western timezones.
+      if (entry.date < dayKey(Date.now() / 1000 - 2 * 86400, entry.tz ?? 'UTC')) {
+        const w = all(); delete w[key]; save(w); continue; // a trip that's long over
+      }
       if (Date.now() - (entry.last?.checked ?? 0) < CHECK_EVERY - 5_000) continue; // the open page just checked it
       try {
         const { f } = await fetchFlight(entry.n, { date: entry.date, from: entry.from, fresh: true });

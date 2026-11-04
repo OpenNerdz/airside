@@ -2,9 +2,10 @@
 // a canvas: land, graticule, the planned great-circle route, the track actually
 // flown, both airports and the aircraft at its live (or estimated) position.
 import { distanceKm, num, hm, rel } from './format.js';
+import { PLANE } from './icons.js';
 
 const RAD = Math.PI / 180;
-const PLANE = new Path2D('M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z');
+const PLANE_PATH = new Path2D(PLANE);
 const STALE = 600; // seconds before a live fix stops counting as live
 
 // Coastlines: 1:110m for whole routes (about 9 KB), 1:50m fetched only for the close-up view.
@@ -118,7 +119,8 @@ export function createMap() {
   const ro = new ResizeObserver(() => draw());
   ro.observe(frame);
   const scheme = matchMedia('(prefers-color-scheme: dark)');
-  scheme.addEventListener('change', () => draw());
+  const onScheme = () => draw();
+  scheme.addEventListener('change', onScheme);
   loadLand('coarse').then(() => draw());
 
   function draw() {
@@ -278,9 +280,9 @@ export function createMap() {
     ctx.translate(-12, -12);
     ctx.lineWidth = 2.4;
     ctx.strokeStyle = c('--surface');
-    ctx.stroke(PLANE);
+    ctx.stroke(PLANE_PATH);
     ctx.fillStyle = c('--ink');
-    ctx.fill(PLANE);
+    ctx.fill(PLANE_PATH);
     ctx.restore();
   }
 
@@ -314,6 +316,6 @@ export function createMap() {
     el,
     attach(slot) { if (el.parentNode !== slot) slot.replaceChildren(el); draw(); },
     update(flight, data) { f = flight; live = data; renderReadout(); draw(); },
-    destroy() { ro.disconnect(); el.remove(); },
+    destroy() { ro.disconnect(); scheme.removeEventListener('change', onScheme); el.remove(); },
   };
 }

@@ -74,8 +74,9 @@ export default async req => {
     if (!pos && cs) pos = position((await get(`${API}/callsign/${cs}`)).ac?.find(a => a.lat != null));
     const body = { pos, trail: wantTrail && pos ? await trail(pos.hex, since - 600) : null, now: Math.round(Date.now() / 1000) };
     // Shared CDN cache: many viewers of one flight cost one upstream call per window.
+    // 15 s matches the page's position polling, so consecutive polls share one origin hit.
     headers['cache-control'] = 'public, max-age=5';
-    headers['netlify-cdn-cache-control'] = `public, durable, s-maxage=${wantTrail ? 60 : 8}`;
+    headers['netlify-cdn-cache-control'] = `public, durable, s-maxage=${wantTrail ? 60 : 15}`;
     return new Response(JSON.stringify(body), { headers });
   } catch (e) {
     return new Response(JSON.stringify({ error: String(e.message ?? e) }), { status: 502, headers });

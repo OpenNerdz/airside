@@ -97,7 +97,7 @@ export function pick(flights, date, from) {
   return flights.find(f => (f.arr.actual ?? f.arr.est ?? f.arr.sched ?? f.dep.sched) > now - 3 * 3600) ?? flights.at(-1);
 }
 
-export function merge(f, info) {
+function merge(f, info) {
   for (const side of ['dep', 'arr']) {
     for (const [k, v] of Object.entries(info?.[side] ?? {})) if (v) f[side][k] = v;
   }
@@ -123,16 +123,22 @@ function saveSnap(number, flights) {
   store.set('snaps', index);
 }
 
+// Boards only republish gate data every few minutes, and each gate check costs
+// two board requests, so lookups are paced per flight number no matter who asks.
+const gateAt = new Map();
+const GATE_EVERY = 5 * 60_000;
+
 // Fetch a flight number, pick the day, add gates when the travel day is near, and
 // keep a copy. `onList` gets an early look before the gate lookups finish.
 export async function fetchFlight(number, { date, from, fresh, gateHours = 36, onList } = {}) {
   const flights = await src.findFlight(number, { fresh });
-  if (!flights.length) return { flights, f: null };
+  if (!flights.length) return { flights, f: null, alias: null };
   const f = pick(flights, date, from);
   onList?.(flights, f);
-  if (Math.abs(f.dep.sched - nowS()) < gateHours * 3600) {
+  if (Math.abs(f.dep.sched - nowS()) < gateHours * 3600 && Date.now() - (gateAt.get(number) ?? 0) > GATE_EVERY) {
+    gateAt.set(number, Date.now());
     try { merge(f, await src.gateInfo(f, { fresh })); } catch { /* gates are a bonus */ }
   }
   saveSnap(number, flights);
-  return { flights, f };
+  return { flights, f, alias: flights.aliasOf ?? null };
 }

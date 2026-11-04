@@ -12,7 +12,9 @@ data. There are no third-party requests other than the data feed.
 - The flight page shows status, times and gates up front. Punctuality, recent flights and full
   flight details sit in folds that remember whether you left them open.
 - Gate lookups are skipped for flights more than 36 hours away, because boards don't carry them.
-- Installable to the home screen (`manifest.webmanifest`); no service worker.
+  Within that window they're re-checked at most every five minutes (boards republish slowly).
+- Installable to the home screen (`manifest.webmanifest`); a service worker (`sw.js`) keeps the
+  site's own files for offline use and shows the alerts as phone notifications.
 
 - `?flight=FR2660` shows one flight: live status, gate, terminal, check-in and belt,
   progress while airborne, every known day for that number, punctuality chart and recent history.
@@ -26,8 +28,9 @@ data. There are no third-party requests other than the data feed.
   gate or bag belt). Up to four, each removable.
 - **Alerts:** "Alert me" on a flight page watches it for a gate appearing or changing, a new
   departure time, take-off, landing, cancellation or diversion, and the bag belt. Alerts show on the
-  page and as phone notifications (through the service worker), checked every minute while Airside
-  is open. There's no push server, so a fully closed browser gets nothing.
+  page and as phone notifications (through the service worker); status is checked every minute while
+  Airside is open, gate and belt data every few minutes. There's no push server, so a fully closed
+  browser gets nothing.
 - **No signal:** `sw.js` keeps the site's own files so it opens offline, and each flight's last data
   is kept on the phone (`airside:snap:*` in localStorage). Without a connection the page shows that
   copy and says how old it is.
@@ -59,7 +62,8 @@ Deploy the relay with `./nl deploy --prod --no-build --dir netlify/public --func
 python3 -m http.server 8787   # then open http://127.0.0.1:8787
 ```
 
-Any static host works (GitHub Pages, Vercel, Netlify). There is no server code.
+Any static host works for the site itself (GitHub Pages, Vercel, Netlify); the only server code is
+the live-position relay described above.
 
 ## Data
 

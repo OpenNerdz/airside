@@ -1,18 +1,23 @@
 // Airside service worker: lets the site open without signal and shows alert
 // notifications (Android only shows page notifications through a worker).
 // Site files are fetched fresh when online and served from this cache when not.
+// The map code and coastline aren't pre-cached — they're only needed in the
+// air, and the fetch handler below stores them on first use.
 // Flight data isn't cached here; the page keeps its own last copy.
-const CACHE = 'airside-v1';
+const CACHE = 'airside-v2';
 const SHELL = [
   './', 'css/app.css',
-  'js/app.js', 'js/flight.js', 'js/watch.js', 'js/fr24.js', 'js/format.js', 'js/icons.js', 'js/adsb.js', 'js/map.js',
+  'js/app.js', 'js/flight.js', 'js/watch.js', 'js/fr24.js', 'js/format.js', 'js/icons.js', 'js/adsb.js',
   'fonts/atkinson-hyperlegible-next.woff2', 'fonts/barlow-semi-condensed-600.woff2', 'fonts/barlow-semi-condensed-700.woff2',
-  'data/land.json', 'favicon.svg', 'manifest.webmanifest', 'icons/icon-192.png',
+  'favicon.svg', 'manifest.webmanifest', 'icons/icon-192.png',
 ];
 const TIMEOUT = 4000; // airport wifi can hang; fall back to the cache instead of waiting
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // Per-file so one bad fetch can't stop the worker installing (offline + alerts ride on it).
+  e.waitUntil(caches.open(CACHE)
+    .then(c => Promise.allSettled(SHELL.map(u => c.add(u))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
