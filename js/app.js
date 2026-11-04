@@ -272,7 +272,9 @@ function rowHTML(f, mode) {
   const s = rowStatus(f, mode);
   const best = here.actual ?? here.est;
   const moved = best && Math.abs(best - here.sched) >= 5 * 60 && !s.past;
-  const q = [there.city, there.iata, f.number, f.airline?.name, ...f.codeshares].join(' ').toLowerCase();
+  const digits = f.airline?.iata && f.number.startsWith(f.airline.iata) ? f.number.slice(f.airline.iata.length) : '';
+  const icaoNumber = f.airline?.icao && digits ? f.airline.icao + digits : '';
+  const q = [there.city, there.iata, f.number, icaoNumber, f.airline?.name, ...f.codeshares].join(' ').toLowerCase();
   const gate = dep ? here.gate : here.belt;
   return `<a class="row tone-${s.tone}${s.past ? ' is-past' : ''}" href="?flight=${esc(f.number)}&date=${dayKey(f.dep.sched, f.dep.tz)}&from=${esc(f.dep.iata)}" data-nav data-q="${esc(q)}">
     <span class="r-time"><b${moved ? ' class="was"' : ''}>${hm(here.sched, here.tz)}</b>${moved ? `<i>${hm(best, here.tz)}</i>` : ''}</span>
@@ -376,7 +378,7 @@ function flightView(number, date, from) {
     if (!r.f) {
       view.innerHTML = `<div class="loading-flight"><p class="plate-num">${esc(number)}</p>
         <div class="problem"><p><b>No flight found for ${esc(number)}.</b></p>
-        <p>Check the number on your booking: it is the airline’s two-letter code and up to four digits, like FR2660 or U22014.</p></div></div>`;
+        <p>Check the number on your booking: it is the airline’s two-letter code and up to four digits, like FR2660 or U22014. Three-letter ICAO codes such as EZY2024 also work for many airlines.</p></div></div>`;
       return;
     }
     adopt(r.f);

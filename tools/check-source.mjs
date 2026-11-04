@@ -1,4 +1,5 @@
 // Smoke test for the data adapter against the live source: node tools/check-source.mjs FR2660
+// ICAO-style numbers also work where there is an alias, e.g. node tools/check-source.mjs EZY2024
 // Node's fetch sends "node" as its user agent, which Cloudflare challenges; browsers send their own.
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init = {}) => realFetch(url, { ...init, headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36', ...init.headers } });

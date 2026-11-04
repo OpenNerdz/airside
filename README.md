@@ -16,6 +16,7 @@ data. There are no third-party requests other than the data feed.
 
 - `?flight=FR2660` shows one flight: live status, gate, terminal, check-in and belt,
   progress while airborne, every known day for that number, punctuality chart and recent history.
+  ICAO-style numbers such as `EZY2024` are translated to the IATA equivalent for common airlines.
 - `?airport=ALC&board=departures` (or `arrivals`) shows a live airport board with a filter.
 - All times are shown in each airport's local time zone.
 

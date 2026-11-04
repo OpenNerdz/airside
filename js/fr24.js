@@ -108,8 +108,28 @@ function normalise(f, here) {
   };
 }
 
-// All known days for one flight number, oldest first.
-export async function findFlight(number, opts) {
+// Flight plans and some airline systems use the three-letter ICAO airline code
+// (EZY2024), while Flightradar24 files the same flight under the two-letter IATA
+// code (U22024). Add airlines here as they come up.
+const ICAO_IATA = {
+  EZY: 'U2', RYR: 'FR', RUK: 'RK', WZZ: 'W6', WMT: 'W4', EXS: 'LS',
+  BAW: 'BA', EIN: 'EI', VLG: 'VY', IBE: 'IB', AEA: 'UX', ANE: 'YW',
+  VOE: 'V7', TRA: 'HV', TVF: 'TO', KLM: 'KL', DLH: 'LH', AFR: 'AF',
+  EWG: 'EW', SWR: 'LX', AUA: 'OS', SAS: 'SK', NOZ: 'DY', TOM: 'BY',
+  JAF: 'TB', TFL: 'OR', THY: 'TK', UAE: 'EK', QTR: 'QR', ETD: 'EY',
+  SVA: 'SV', MSR: 'MS', RAM: 'AT', AAL: 'AA', DAL: 'DL', UAL: 'UA',
+  SWA: 'WN', JBU: 'B6', ACA: 'AC', AMX: 'AM', LAN: 'LA', TAM: 'JJ',
+  CMP: 'CM', AVA: 'AV', ARG: 'AR', QFA: 'QF', ANZ: 'NZ', SIA: 'SQ',
+  CPA: 'CX', JAL: 'JL', ANA: 'NH', KAL: 'KE', CCA: 'CA', CES: 'MU',
+  CSN: 'CZ', ETH: 'ET', SAA: 'SA', KQA: 'KQ', FDB: 'FZ', ABY: 'G9',
+};
+
+const aliasOf = number => {
+  const m = /^([A-Z]{3})(\d{1,4})$/.exec(String(number).toUpperCase());
+  return m && ICAO_IATA[m[1]] ? ICAO_IATA[m[1]] + m[2] : null;
+};
+
+async function listFlights(number, opts) {
   const url = `${BASE}/flight/list.json?query=${encodeURIComponent(number)}&fetchBy=flight&page=1&limit=100`;
   const json = await getJSON(url, opts);
   const rows = json?.result?.response?.data ?? [];
@@ -122,6 +142,15 @@ export async function findFlight(number, opts) {
     if (!f.aircraft.model) f.aircraft.model = flights.find(g => g.aircraft.code === f.aircraft.code && g.aircraft.model)?.aircraft.model ?? '';
   }
   return flights;
+}
+
+// All known days for one flight number, oldest first. If the number is unknown
+// but uses a known ICAO airline code, retry with the IATA equivalent.
+export async function findFlight(number, opts) {
+  const flights = await listFlights(number, opts);
+  if (flights.length) return flights;
+  const alias = aliasOf(number);
+  return alias ? listFlights(alias, opts) : flights;
 }
 
 // One page of an airport's departures or arrivals, starting at `from` (Unix s).
