@@ -1,0 +1,141 @@
+import { airports, parse, search } from './search.js';
+import { esc, statusOf, store } from './flight.js';
+import { hm, dayLabel, shortDay } from './format.js';
+
+function matchHTML({ f }, url) {
+  const status = statusOf(f);
+  const end = place => `<span class="match-end"><strong>${hm(place.sched, place.tz)} ${esc(place.iata)}</strong>
+    <small>${esc(place.city || place.name)} · ${place.sched ? shortDay(place.sched, place.tz) : 'Time unknown'}</small></span>`;
+  return `<a class="match" href="${esc(url(f))}" data-nav>
+    <span class="match-head"><span><b class="mf-num">${esc(f.number)}</b> ${esc(f.airline?.name)}</span>
+      <span class="tone-${status.tone}"><span class="dot"></span> ${status.label}</span></span>
+    <span class="match-route">${end(f.dep)}<span aria-hidden="true">→</span>${end(f.arr)}</span>
+    <span class="match-head"><small>${dayLabel(f.dep.sched, f.dep.tz)} departure</small><b>Track flight →</b></span>
+  </a>`;
+}
+
+export async function showResults(root, text, params, active, url) {
+  const db = await airports();
+  if (!active()) return;
+  const q = parse(text, db);
+  if (['today','tomorrow'].includes(params.get('day'))) q.day = params.get('day');
+  const link = (label, patch) => {
+    const p = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(patch)) p.set(key, value);
+    return `<a class="chip" data-nav href="?${esc(p)}">${esc(label)}</a>`;
+  };
+  const ask = (title, choices = '') => {
+    root.innerHTML = `<h2>${esc(title)}</h2><div class="chips">${choices}</div>`;
+  };
+  const direction = params.get('direction');
+  if (q.unsure && ['from','to'].includes(direction)) {
+    q[direction] = q.unsure;
+    delete q.unsure;
+  }
+  if (params.has('event')) q.arrival = params.get('event') === 'arrival';
+  if (q.invalid || (q.day?.includes('-') && (!Number.isFinite(Date.parse(q.day)) ||
+      new Date(q.day).toISOString().slice(0,10) !== q.day))) {
+    return ask('Check the date and time. Try “6am tomorrow to Murcia”.');
+  }
+  if (q.missing && q.hits.length) {
+    return ask(`Check the airport you’re flying ${q.missing}. Try its three-letter code.`);
+  }
+  if (q.hour) {
+    const period = params.get('period');
+    if (!['am','pm'].includes(period)) {
+      return ask('Which time did you mean?', link(q.hour + ' am', { period: 'am' }) +
+        link(q.hour + ' pm', { period: 'pm' }));
+    }
+    q.minute = (q.hour % 12 + (period === 'pm' ? 12 : 0)) * 60;
+  }
+  if (q.hits.length > 2) return ask('Enter one departure and one arrival airport.');
+  if (q.unsure) {
+    const label = q.unsure.key.toUpperCase();
+    ask(`Which way are you flying?`, link('From ' + label, { direction: 'from' }) +
+      link('To ' + label, { direction: 'to' }));
+    root.insertAdjacentHTML('beforeend', `<p class="search-help"><button class="ghost" type="button" id="interpret">Ask Jev</button>
+      Send this description to TypeSafe to interpret the route.</p>`);
+    root.querySelector('#interpret').onclick = async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Checking…';
+      try {
+        const r = await fetch('https://airside-live.netlify.app/api/intent', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }), signal: AbortSignal.timeout(4500),
+        });
+        if (!r.ok) throw Error();
+        const result = await r.json();
+        if (!active()) return;
+        if (['from','to'].includes(result.direction)) {
+          const suggestion = { direction: result.direction };
+          if (['arrival','departure'].includes(result.time)) suggestion.event = result.time;
+          const what = result.time === 'arrival' ? 'Arrival time' : 'Departure time';
+          button.parentElement.innerHTML = 'Jev suggests ' + link(what + ' · ' + result.direction + ' ' + label, suggestion);
+          return;
+        }
+      } catch { /* The two manual choices remain usable. */ }
+      if (active()) button.parentElement.textContent = 'Please choose the direction above.';
+    };
+    return;
+  }
+  for (const side of ['from','to']) {
+    const hit = q[side];
+    const choice = params.get(side);
+    if (choice && db.places.has(choice) && (!hit || hit.codes.includes(choice))) {
+      q[side] = { codes: [choice] };
+    } else if (hit && (hit.fuzzy || hit.codes.length > 1)) {
+      const recent = store.get('airports', []);
+      const priority = code => recent.includes(code) ? 0 : db.places.get(code).cc === 'GB' ? 1 : 2;
+      const choices = hit.codes.sort((a,b) => priority(a) - priority(b)).map(code => {
+        const place = db.places.get(code);
+        return link(`${code} · ${place.name}, ${place.cc}`, { [side]: code });
+      });
+      return ask(hit.fuzzy ? 'Did you mean one of these airports?' :
+        side === 'from' ? 'Which airport are you leaving from?' : 'Which airport are you flying to?', choices.join(''));
+    }
+  }
+  if (!q.from?.codes.length && !q.to?.codes.length) {
+    const side = q.from?.country ? 'to' : q.to?.country ? 'from' : q.arrival ? 'to' : 'from';
+    ask(`Add the airport you’re flying ${side}`, store.get('airports', []).slice(0,5)
+      .filter(c => db.places.has(c)).map(c => link(c + ' · ' + db.places.get(c).city, { [side]: c })).join(''));
+    root.insertAdjacentHTML('beforeend', '<p>Include a city or airport code in your search, for example “from Spain to Manchester”.</p>');
+    return;
+  }
+  if (q.from?.codes[0] && q.from.codes[0] === q.to?.codes[0]) {
+    return ask('Choose different departure and arrival airports.');
+  }
+  const region = hit => hit?.country ? hit.key : hit?.codes[0];
+  const time = q.part || (q.minute != null ? [Math.floor(q.minute / 60), q.minute % 60].map(v => String(v).padStart(2,'0')).join(':') : '');
+  const summary = [q.from && 'From ' + region(q.from), q.to && 'To ' + region(q.to), q.day ? q.day[0].toUpperCase() + q.day.slice(1) : 'Upcoming',
+    q.airline, time && (q.arrival ? 'Landing ' : 'Departing ') + time].filter(Boolean).join(' · ');
+  root.innerHTML = `<h2>${esc(summary)}</h2>
+    <p class="search-help">Scheduled times in each airport’s local time${time && !q.part ? ' · within 90 minutes' : ''}</p>
+    <div class="chips">${time ? link(q.arrival ? 'Use departure time' : 'Use arrival time', { event: q.arrival ? 'departure' : 'arrival' }) : ''}
+      ${['today','tomorrow'].filter(d => d !== q.day).map(d => link(d === 'today' ? 'Today' : 'Tomorrow', { day: d })).join('')}</div>
+    <div id="found"><p>Checking live schedules…</p></div>`;
+  const found = root.querySelector('#found');
+  const draw = ({ matches, more, airport, mode }, next) => {
+    if (!active()) return;
+    found.innerHTML = matches.length ? `<p class="search-help">${matches.length} matching flight${matches.length === 1 ? '' : 's'} · ${time ? 'Closest time first' : 'Earliest first'}</p>
+      ${matches.map(m => matchHTML(m, url)).join('')}`
+      : '<p>No matches on the schedules checked. Try another day or remove the time.</p>';
+    if (more) {
+      found.insertAdjacentHTML('beforeend', '<button class="more">Check later flights</button>');
+      found.querySelector('button').onclick = async e => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+        try { draw(await next(), next); }
+        catch { btn.disabled = false; btn.textContent = 'Couldn’t load later flights · Retry'; }
+      };
+    }
+    found.insertAdjacentHTML('beforeend', `<p class="search-help"><a href="?airport=${esc(airport.iata)}&board=${mode}" data-nav>View ${esc(airport.iata)} ${mode}</a></p>`);
+  };
+  try {
+    const result = await search(q, active);
+    draw(result, result.next);
+  } catch {
+    if (active()) found.innerHTML = '<p>Couldn’t check live schedules. Try again or search by flight number.</p>';
+  }
+}

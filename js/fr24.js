@@ -27,15 +27,29 @@ export class SourceError extends Error {
 }
 
 async function getJSON(url, { fresh = false } = {}) {
+  const now = Date.now();
+  for (const [key, entry] of cache) {
+    if (!entry.pending && now - entry.t >= TTL) cache.delete(key);
+  }
   const hit = cache.get(url);
-  if (!fresh && hit && Date.now() - hit.t < TTL) return hit.p;
-  const p = fetch(url, { credentials: 'omit' }).then(r => {
+  if (hit && (hit.pending || !fresh)) return hit.p;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const entry = { pending: true };
+  const p = fetch(url, { credentials: 'omit', signal: controller.signal }).then(r => {
     if (r.status === 403 || r.status === 429) throw new SourceError('blocked', r.status);
     if (!r.ok) throw new SourceError('http', r.status);
     return r.json();
-  }, () => { throw new SourceError('network'); });
-  cache.set(url, { t: Date.now(), p });
-  p.catch(() => cache.delete(url));
+  }).catch(err => {
+    cache.delete(url);
+    throw err instanceof SourceError ? err : new SourceError('network');
+  }).finally(() => {
+    clearTimeout(timeout);
+    entry.pending = false;
+    entry.t = Date.now();
+  });
+  entry.p = p;
+  cache.set(url, entry);
   return p;
 }
 
@@ -159,7 +173,7 @@ export async function findFlight(number, opts) {
 
 // One page of an airport's departures or arrivals, starting at `from` (Unix s).
 // `details` adds the airport's own name and timezone (about 5 KB); skip it when only rows are needed.
-export async function board(iata, mode, { from, page = 1, limit = 40, details = true, fresh } = {}) {
+export async function board(iata, mode, { from, page = 1, limit = 40, details = true, airport, fresh } = {}) {
   const q = new URLSearchParams({ code: iata.toLowerCase(), page, limit });
   if (details) q.append('plugin[]', 'details');
   q.append('plugin[]', 'schedule');
@@ -170,10 +184,19 @@ export async function board(iata, mode, { from, page = 1, limit = 40, details = 
   const det = data?.details;
   if (details && !det?.code) return null;
   const here = det?.code ? { raw: { name: det.name, code: det.code, position: det.position, timezone: det.timezone } } : null;
-  const sched = data.schedule?.[mode] ?? {};
+  const sched = data?.schedule?.[mode] ?? {};
   const rows = (sched.data ?? [])
     .map(x => normalise(x.flight, here))
     .filter(f => f.number && f.dep.sched);
+  // Later pages omit the local airport code and sometimes its timezone.
+  if (!here && airport) {
+    for (const f of rows) {
+      const side = mode === 'departures' ? f.dep : f.arr;
+      if (!side.iata) {
+        for (const k of ['iata', 'icao', 'city', 'name', 'cc', 'tz', 'tzAbbr']) side[k] = airport[k];
+      }
+    }
+  }
   return {
     airport: here ? place(here.raw) : null,
     rows,

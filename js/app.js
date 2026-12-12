@@ -15,6 +15,7 @@ const TRAIL_REFRESH = 300_000; // full flown track, between position updates we 
 let token = 0;     // bumps on every navigation so stale responses are dropped
 let timer = 0;
 let liveTimer = 0;
+let boardState = null;
 let pending = null;
 let teardown = null; // the current view's cleanup, run by the next route()
 
@@ -24,7 +25,7 @@ const viewerTime = () => hhmm(Date.now());
 // ---------- navigation
 
 function go(url, { replace = false } = {}) {
-  history.replaceState({ scroll: scrollY }, ''); // stamp where we are, so back can return here
+  history.replaceState({ scroll: scrollY, board: boardState?.() }, ''); // stamp where we are, so back can return here
   history[replace ? 'replaceState' : 'pushState'](null, '', url);
   route();
   scrollTo(0, 0);
@@ -35,6 +36,8 @@ function route() {
   clearTimeout(timer);
   clearTimeout(liveTimer);
   teardown?.();
+  teardown = null;
+  boardState = null;
   pending = null;
   token++;
   const q = new URLSearchParams(location.search);
@@ -42,6 +45,8 @@ function route() {
   topSearch.hidden = !flight;
   refreshDatalists();
   if (flight) return flightView(flight, q.get('date'), clean(q.get('from')));
+  const description = q.get('find')?.trim().slice(0, 160);
+  if (description) return findView(description, q);
   const airport = clean(q.get('airport')) || store.get('airport', 'ALC');
   homeView(airport, q.get('board') === 'arrivals' ? 'arrivals' : 'departures');
 }
@@ -66,10 +71,18 @@ document.addEventListener('submit', e => {
   const form = e.target;
   e.preventDefault();
   if (form.matches('.js-flight-search')) {
-    const n = clean(form.elements.q.value);
-    if (n.length < 3) { form.elements.q.setCustomValidity('Enter a flight number like FR2660'); form.reportValidity(); return; }
-    form.elements.q.blur();
-    go(`?flight=${n}`);
+    const input = form.elements.q;
+    const text = input.value.trim();
+    if (text.length < 2) {
+      input.setCustomValidity('Enter a flight number or describe your flight');
+      form.reportValidity();
+      return;
+    }
+    input.blur();
+    const number = text.toUpperCase().replace(/[\s-]/g, '');
+    const direct = /^(?:[A-Z][A-Z0-9]|[0-9][A-Z]|[A-Z]{3})\d{1,4}[A-Z]?$/.test(number)
+      && !/^(?:at|to|by|in|for)\s+\d/i.test(text) && !/^(?:jet2|\d{1,2}[ap]m)$/i.test(text);
+    go(direct ? `?flight=${number}` : `?find=${encodeURIComponent(text)}`);
   } else if (form.matches('.js-airport')) {
     const code = clean(form.elements.ap.value);
     if (!/^[A-Z]{3}$/.test(code)) { form.elements.ap.setCustomValidity('Use a 3-letter airport code, like ALC'); form.reportValidity(); return; }
@@ -138,7 +151,7 @@ function remember(f) {
 function myFlightsHTML() {
   const list = store.get('recent', []).slice(0, MY_MAX);
   if (!list.length) {
-    return `<div class="chips" aria-label="Example flight"><a class="chip" href="?flight=FR2660" data-nav><b>FR2660</b><span>Example</span></a></div>`;
+    return '';
   }
   return `<section class="mine" aria-labelledby="mine-title">
     <h2 id="mine-title" class="mine-title">My flights</h2>
@@ -153,7 +166,10 @@ function myFlightsHTML() {
 function cardHTML(r, f) {
   const forget = `<button class="mf-x" type="button" data-forget="${esc(r.n)}" aria-label="Remove ${esc(r.n)} from My flights">×</button>`;
   if (!f) {
-    return `<a class="mf" href="?flight=${esc(r.n)}" data-nav><span class="mf-num">${esc(r.n)}</span>
+    const query = new URLSearchParams({ flight: r.n });
+    if (r.date) query.set('date', r.date);
+    if (r.from) query.set('from', r.from);
+    return `<a class="mf" href="?${esc(query)}" data-nav><span class="mf-num">${esc(r.n)}</span>
       <span class="mf-main"><b>${esc(r.r)}</b><small>Checking…</small></span><span class="mf-side"></span></a>${forget}`;
   }
   const s = statusOf(f);
@@ -163,7 +179,7 @@ function cardHTML(r, f) {
     : f.state === 'canceled' ? `${day} · was ${hm(f.dep.sched, f.dep.tz)}`
     : `${day} · departs ${hm(f.dep.est ?? f.dep.sched, f.dep.tz)}`;
   const box = f.state === 'landed' ? f.arr.belt : airborne(f) ? null : f.dep.gate;
-  const bell = watch.watchedNumbers().has(f.number) ? icon('bellOn', 'i mf-bell') : '';
+  const bell = watch.isWatched(f) ? icon('bellOn', 'i mf-bell') : '';
   return `<a class="mf tone-${s.tone}" href="${flightUrl(f)}" data-nav>
       <span class="mf-num">${esc(f.number)}</span>
       <span class="mf-main"><b>${esc(f.dep.iata)} → ${esc(f.arr.iata)}</b><small>${esc(line)}</small></span>
@@ -178,7 +194,10 @@ async function loadCards(my, fresh) {
     const r = store.get('recent', []).find(x => x.n === n) ?? { n, r: '' };
     const giveUp = () => { // offline and nothing saved: say so instead of "Checking…" forever
       const note = li.querySelector('.mf small');
-      if (my === token && li.isConnected && note && !readSnap(n)) note.textContent = 'Can’t check just now';
+      if (my !== token || !li.isConnected || !note) return;
+      const snap = readSnap(n);
+      note.textContent = snap && pick(snap.flights, r.date, r.from)
+        ? `${r.date || r.r} · Saved ${rel(snap.at / 1000)}` : 'Can’t check just now';
     };
     try {
       const { f } = await fetchFlight(n, { date: r.date, from: r.from, fresh, gateHours: 12 });
@@ -191,6 +210,7 @@ async function loadCards(my, fresh) {
             const at = list.findIndex(x => x.n === r.n);
             if (at > -1) { list[at] = r; store.set('recent', list); }
           }
+          watch.observe(f);
           li.innerHTML = cardHTML(r, f);
         }
         else giveUp();
@@ -212,18 +232,40 @@ view.addEventListener('click', e => {
 
 // ---------- home: search + airport board
 
+function searchForm(value = '') {
+  return `<form class="search search-big js-flight-search" role="search">
+    <label class="sr-only" for="q-home">Flight number or description</label>
+    ${icon('search')}
+    <input id="q-home" name="q" value="${esc(value)}" maxlength="160" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Flight number or route" list="flight-nums">
+    <button>Find</button>
+  </form>`;
+}
+
+async function findView(text, params) {
+  const my = token;
+  document.title = 'Find a flight · Airside';
+  view.innerHTML = `<section class="hero">
+    <h1 class="hero-title">Find a flight</h1>${searchForm(text)}
+    <div id="matches" aria-live="polite"><p>Finding flights…</p></div>
+    <p class="search-help"><a data-nav href="./">Back to the airport board</a></p>
+  </section>`;
+  const target = view.querySelector('#matches');
+  try {
+    const { showResults } = await import('./results.js');
+    if (my === token) await showResults(target, text, params, () => my === token, flightUrl);
+  } catch {
+    if (my === token) target.innerHTML = `<p>Couldn’t load flight search. Check your connection and try again, or enter a flight number.</p>`;
+  }
+}
+
 function homeView(iata, mode) {
   const my = token;
   document.title = 'Airside';
   view.innerHTML = `
     <section class="hero">
       <h1 class="hero-title">Where’s my flight?</h1>
-      <form class="search search-big js-flight-search" role="search">
-        <label class="sr-only" for="q-home">Flight number</label>
-        ${icon('search')}
-        <input id="q-home" name="q" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" placeholder="Flight number" list="flight-nums">
-        <button>Track</button>
-      </form>
+      ${searchForm()}
+      <p class="search-help">Try <a data-nav href="?flight=FR2660">FR2660</a> or <a data-nav href="?find=6am+to+Murcia">6am to Murcia</a></p>
       ${myFlightsHTML()}
     </section>
     <section class="board" aria-labelledby="board-title">
@@ -256,6 +298,14 @@ function homeView(iata, mode) {
   const filter = document.getElementById('filter');
   const more = document.getElementById('more');
   let pages = 1, total = 1, apt = null, visible = 20, lastOk = 0;
+  const saved = history.state?.board;
+  let restoreScroll = history.state?.scroll;
+  if (saved) {
+    filter.value = saved.filter;
+    pages = saved.pages;
+    visible = saved.visible;
+  }
+  boardState = () => ({ filter: filter.value, pages, visible });
   // Minute-rounded so a pagination click shares the refresh's URL; slides
   // forward on every refresh so long-lived tabs keep the window current.
   let from = Math.floor((nowS() - 45 * 60) / 60) * 60;
@@ -284,12 +334,23 @@ function homeView(iata, mode) {
   };
 
   const load = async (fresh) => {
-    from = Math.floor((nowS() - 45 * 60) / 60) * 60; // keep the last few departed flights in view
+    if (more.disabled) return later(() => load(fresh), 1000);
+    more.disabled = true;
+    const start = Math.floor((nowS() - 45 * 60) / 60) * 60; // keep the last few departed flights in view
     loadCards(my, fresh);
     let results;
     try {
       results = [];
-      for (let p = 1; p <= pages; p++) results.push(await src.board(iata, mode, { from, page: p, limit: 40, details: p === 1, fresh }));
+      for (let p = 1; p <= pages; p++) {
+        const r = await src.board(iata, mode, {
+          from: start, page: p, limit: 40, details: p === 1, airport: results[0]?.airport, fresh,
+        });
+        if (my !== token) return;
+        results.push(r);
+        if (!r || p >= r.pages) break;
+      }
+      from = start;
+      pages = results.length;
     } catch (e) {
       if (my !== token) return;
       if (apt) subStale(); // keep the rows on screen, but say how old they are
@@ -299,6 +360,8 @@ function homeView(iata, mode) {
       }
       later(() => load(true), BOARD_REFRESH);
       return;
+    } finally {
+      more.disabled = false;
     }
     if (my !== token) return;
     if (!results[0]?.airport) {
@@ -313,28 +376,40 @@ function homeView(iata, mode) {
     document.title = `${apt.city} ${mode} · Airside`;
     document.getElementById('board-name').textContent = apt.city || apt.name;
     subOk();
+    more.textContent = 'Show later flights';
     const rows = results.flatMap(r => r.rows);
     rowsEl.innerHTML = rows.length ? rows.map(f => rowHTML(f, mode)).join('')
       : `<p class="empty">No ${mode} listed for the next few hours.</p>`;
     applyFilter();
+    if (restoreScroll != null) {
+      scrollTo(0, restoreScroll);
+      restoreScroll = null;
+    }
     later(() => load(true), BOARD_REFRESH);
   };
 
   more.addEventListener('click', async () => {
-    visible += 20;
+    more.textContent = 'Show later flights';
     // While filtering, every loaded row is already shown, so a click must
     // fetch the next page rather than just reveal cached ones.
     const filtering = !!filter.value.trim();
-    if (pages >= total || (!filtering && rowsEl.querySelectorAll('a.row').length >= visible)) return applyFilter();
+    if (pages >= total || (!filtering && rowsEl.querySelectorAll('a.row').length > visible)) {
+      visible += 20;
+      return applyFilter();
+    }
     more.disabled = true;
-    const page = ++pages;
+    const page = pages + 1;
     try {
-      const r = await src.board(iata, mode, { from, page, limit: 40, details: false });
+      const r = await src.board(iata, mode, { from, page, limit: 40, details: false, airport: apt });
       if (my === token && r) {
+        pages = page;
+        visible += 20;
         total = r.pages;
         if (r.rows.length) rowsEl.insertAdjacentHTML('beforeend', r.rows.map(f => rowHTML(f, mode)).join(''));
       }
-    } catch { /* keep what's on screen; the next refresh tries again */ }
+    } catch {
+      more.textContent = 'Couldn’t load later flights · Retry';
+    }
     if (my === token) { more.disabled = false; applyFilter(); }
   });
 
@@ -374,10 +449,9 @@ function problemHTML(e, retry = true) {
 
 // ---------- flight page
 
-const flightUrl = (f, flights) => {
+const flightUrl = f => {
   const date = dayKey(f.dep.sched, f.dep.tz);
-  const legs = flights?.filter(g => dayKey(g.dep.sched, g.dep.tz) === date).length ?? 2; // unknown: be explicit
-  return `?flight=${encodeURIComponent(f.number)}&date=${date}${legs > 1 ? `&from=${f.dep.iata}` : ''}`;
+  return `?flight=${encodeURIComponent(f.number)}&date=${date}&from=${encodeURIComponent(f.dep.iata)}`;
 };
 
 // What a refresh is compared against, so an unchanged minute can leave the DOM
@@ -422,6 +496,7 @@ function flightView(number, date, from) {
           else if (live.trail) live.trail.push([r.pos.lat, r.pos.lon, r.pos.alt]);
         }
       } catch { /* keep the last fix; the map falls back to an estimate when it goes stale */ }
+      if (my !== token) return;
       showLive();
     }
     liveTimer = setTimeout(tick, LIVE_REFRESH);
@@ -437,8 +512,12 @@ function flightView(number, date, from) {
   const mountMap = async () => {
     const slot = view.querySelector('.map-slot');
     if (!slot) { map?.destroy(); map = null; return; }
-    mapLib ??= await import('./map.js');
-    if (my !== token) return;
+    try { mapLib ??= await import('./map.js'); }
+    catch {
+      if (slot.isConnected) slot.textContent = 'Map unavailable. Flight details are shown below.';
+      return;
+    }
+    if (my !== token || !slot.isConnected) return;
     const fresh = !map;
     map ??= mapLib.createMap();
     map.attach(view.querySelector('.map-slot') ?? slot);
@@ -475,6 +554,16 @@ function flightView(number, date, from) {
     }
     if (my !== token) return;
     if (!r.f) {
+      if (last) {
+        render(last.flights, last.f, { ...last.meta, offline: true });
+        later(() => load(true), FLIGHT_REFRESH);
+        return;
+      }
+      if (date && r.flights.length) {
+        view.innerHTML = `<div class="problem"><p>No ${esc(number)} flight listed for ${esc(date)}${from ? ' from ' + esc(from) : ''}.</p>
+          <a href="?flight=${number}" data-nav>See available dates for ${number}</a></div>`;
+        return;
+      }
       view.innerHTML = `<div class="loading-flight"><p class="plate-num">${esc(number)}</p>
         <div class="problem"><p><b>No flight found for ${esc(number)}.</b></p>
         <p>Check the number on your booking: it is the airline’s two-letter code and up to four digits, like FR2660 or U22014. Three-letter ICAO codes such as EZY2024 also work for many airlines.${empty < 2 ? ' Airside will check again shortly in case the flight has only just appeared.' : ''}</p></div></div>`;
@@ -489,8 +578,10 @@ function flightView(number, date, from) {
       last.listSig === listSig(r.flights) && last.sig === sig(r.f);
     if (same) {
       // Nothing a traveller would notice has changed: leave the DOM (and any
-      // selection or focus) alone and only move the updated-at stamp.
+      // selection or focus) alone while updating the clocks and countdown.
       last = { flights: r.flights, f: r.f, meta: { at: Date.now(), alias: r.alias }, listSig: last.listSig, sig: last.sig };
+      const detail = view.querySelector('.status-detail');
+      if (detail) detail.innerHTML = statusOf(r.f).detail;
       const stamp = view.querySelector('#stamp');
       if (stamp) stamp.innerHTML = stampHTML(r.f);
       const source = view.querySelector('.source');
@@ -528,8 +619,10 @@ function flightView(number, date, from) {
   const snap = readSnap(number);
   if (snap) {
     const f = pick(snap.flights, date, from);
-    adopt(f);
-    render(snap.flights, f, { at: snap.at, saved: true });
+    if (f) {
+      adopt(f);
+      render(snap.flights, f, { at: snap.at, saved: true });
+    }
   }
   load(false);
 }
@@ -540,7 +633,7 @@ const canShare = typeof navigator.share === 'function' && matchMedia('(pointer: 
 view.addEventListener('click', async e => {
   const btn = e.target.closest('#copy');
   if (!btn) return;
-  const url = location.href;
+  const url = new URL(btn.dataset.link, location.href).href;
   if (canShare) {
     try { await navigator.share({ title: document.title, url }); } catch { /* closed the sheet */ }
     return;
@@ -567,7 +660,7 @@ function flightHTML(flights, f, meta = {}) {
     : meta.saved ? `saved copy from ${at} your time, updating…`
     : stampTail(f);
   return `
-    ${meta.offline ? `<p class="offline" role="status"><b>No connection.</b> Showing what Airside last saw at ${at} (${ago}). It updates by itself when you're back online.</p>` : ''}
+    ${meta.offline ? `<p class="offline" role="status"><b>Couldn’t refresh.</b> Showing what Airside last saw at ${at} (${ago}). It updates by itself when live data returns.</p>` : ''}
     <nav class="crumbs"><a href="?airport=${esc(f.dep.iata)}&board=departures" data-nav>${icon('back')}${esc(f.dep.city || f.dep.iata)} departures</a></nav>
     <header class="fl-head">
       <p class="plate-num">${esc(f.number)}</p>
@@ -576,8 +669,8 @@ function flightHTML(flights, f, meta = {}) {
         <p class="sub">${esc(f.airline?.name ?? '')}</p>
       </div>
       <div class="fl-actions">
-        ${isFinal(f) ? '' : `<button class="ghost watch-btn" id="watch" type="button" aria-pressed="${watching}">${icon(watching ? 'bellOn' : 'bell')}<span>${watching ? 'Alerts on' : 'Alert me'}</span></button>`}
-        <button class="ghost" id="copy" type="button">${icon('link')}<span> ${canShare ? 'Share' : 'Copy link'}</span></button>
+        ${isFinal(f) && !watching ? '' : `<button class="ghost watch-btn" id="watch" type="button" aria-pressed="${watching}">${icon(watching ? 'bellOn' : 'bell')}<span>${watching ? 'Alerts on' : 'Alert me'}</span></button>`}
+        <button class="ghost" id="copy" data-link="${esc(flightUrl(f))}" type="button">${icon('link')}<span> ${canShare ? 'Share' : 'Copy link'}</span></button>
       </div>
     </header>
     ${meta.alias && meta.alias !== f.number ? `<p class="hint">${icon('search')}You searched for ${esc(meta.alias)}; this flight is listed as ${esc(f.number)}, the airline’s two-letter code.</p>` : ''}
@@ -599,15 +692,20 @@ function flightHTML(flights, f, meta = {}) {
       <div class="ends">${endHTML(f, 'dep')}${endHTML(f, 'arr')}</div>
     </section>
     ${recordHTML(flights)}
-    ${detailsHTML(flights, f)}`;
+    ${detailsHTML(flights, f, meta)}`;
 }
 
 function daysHTML(flights, sel) {
   if (flights.length < 2) return '';
+  const counts = new Map();
+  for (const f of flights) {
+    const date = dayKey(f.dep.sched, f.dep.tz);
+    counts.set(date, (counts.get(date) ?? 0) + 1);
+  }
   return `<nav class="days" aria-label="Other dates">${flights.map(f => {
     const tone = f.dep.sched < nowS() ? statusOf(f).tone : null;
-    const legs = flights.filter(g => dayKey(g.dep.sched, g.dep.tz) === dayKey(f.dep.sched, f.dep.tz)).length;
-    return `<a class="day" href="${flightUrl(f, flights)}" data-nav ${f === sel ? 'aria-current="date"' : ''}>
+    const legs = counts.get(dayKey(f.dep.sched, f.dep.tz));
+    return `<a class="day" href="${flightUrl(f)}" data-nav ${f === sel ? 'aria-current="date"' : ''}>
       ${tone ? `<span class="dot tone-${tone}"></span>` : ''}${dayLabel(f.dep.sched, f.dep.tz)}${legs > 1 ? ` · ${esc(f.dep.iata)}–${esc(f.arr.iata)}` : ''}</a>`;
   }).join('')}</nav>`;
 }
@@ -688,7 +786,7 @@ function recordHTML(flights) {
   const hint = done.length >= 2 ? `${pct}% on time · ${usually}` : `${past.length} recent flight${past.length > 1 ? 's' : ''}`;
   return fold('record', 'Punctuality', hint, `${done.length >= 2 ? chartHTML(done, delays, onTime, median, pct) : ''}
     <h3>Recent flights</h3>
-    ${historyHTML(flights, past.slice(0, 100))}`);
+    ${historyHTML(past.slice(0, 100))}`);
 }
 
 function chartHTML(done, delays, onTime, median, pct) {
@@ -727,14 +825,14 @@ function chartHTML(done, delays, onTime, median, pct) {
     </figure>`;
 }
 
-function historyHTML(flights, past) {
+function historyHTML(past) {
   return `<div class="table-wrap"><table class="hist">
       <thead><tr><th scope="col">Date</th><th scope="col">Departed</th><th scope="col">Landed</th><th scope="col" class="opt">In the air</th><th scope="col" class="opt">Aircraft</th><th scope="col">Arrival</th></tr></thead>
       <tbody>${past.map(f => {
         const s = statusOf(f);
         const d = f.arr.actual ? f.arr.actual - f.arr.sched : null;
         return `<tr>
-          <th scope="row"><a href="${flightUrl(f, flights)}" data-nav>${shortDay(f.dep.sched, f.dep.tz)}</a></th>
+          <th scope="row"><a href="${flightUrl(f)}" data-nav>${shortDay(f.dep.sched, f.dep.tz)}</a></th>
           <td>${hm(f.dep.actual, f.dep.tz)}</td>
           <td>${hm(f.arr.actual, f.arr.tz)}</td>
           <td class="opt">${f.dep.actual && f.arr.actual ? dur(f.arr.actual - f.dep.actual) : '–'}</td>
@@ -745,7 +843,7 @@ function historyHTML(flights, past) {
     </table></div>`;
 }
 
-function detailsHTML(flights, f) {
+function detailsHTML(flights, f, meta) {
   const flown = flights.filter(x => x.dep.actual && x.arr.actual);
   const avg = flown.length ? flown.reduce((t, x) => t + x.arr.actual - x.dep.actual, 0) / flown.length : null;
   const diff = (offsetMin(f.arr.tz, f.arr.sched) - offsetMin(f.dep.tz, f.dep.sched)) / 60;
@@ -766,7 +864,7 @@ function detailsHTML(flights, f) {
   ].filter(Boolean);
   const hint = [model, f.aircraft.reg].filter(Boolean).map(esc).join(' · ');
   return fold('details', 'Flight details', hint, `<dl class="kv">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-    <p class="source">Live data from Flightradar24, last checked at ${viewerTime()} your time.</p>`);
+    <p class="source">Data from Flightradar24, last updated at ${hhmm(meta.at)} your time.</p>`);
 }
 
 // Offline support and alert notifications.

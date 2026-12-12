@@ -3,9 +3,8 @@
 Live flight status and airport boards, without ads, trackers or a framework.
 Live at https://opennerdz.github.io/airside/ (GitHub Pages, deployed from `main`).
 
-Plain HTML, CSS and ES modules with no build step. A flight page costs about 60 KB of site
-files on first visit (roughly 45 KB of that is fonts, cached afterwards) plus about 20 KB of live
-data. There are no third-party requests other than the data feed.
+Plain HTML, CSS and ES modules with no build step. The airport index and description search
+modules load only when someone searches without a flight number.
 
 - Fonts are self-hosted and subset to Latin-1 (Atkinson Hyperlegible Next as one variable file
   limited to weights 400–700, Barlow Semi Condensed 600 and 700). Licences are in `fonts/`.
@@ -21,6 +20,26 @@ data. There are no third-party requests other than the data feed.
   ICAO-style numbers such as `EZY2024` are translated to the IATA equivalent for common airlines.
 - `?airport=ALC&board=departures` (or `arrivals`) shows a live airport board with a filter.
 - All times are shown in each airport's local time zone.
+
+## Finding a flight without its number
+
+Try `?find=6am+to+Murcia`, “from Brum to Murcia tomorrow” or “landing in Manchester from Spain”.
+Airside checks the arrival board when only a destination is known. It compares scheduled
+departure times at the origin unless the search specifies landing or pickup. A precise time
+allows 90 minutes either way. Results are limited to published board pages. Check later
+flights to keep searching. The number, origin and departure date travel together into tracking.
+
+Search descriptions appear in the page URL and browser history. The browser interprets common
+phrases locally. For an unclear direction, **Ask Jev** sends the description to the Airside
+Netlify function and TypeSafe only on request. Manual choices work without that service.
+The function asks two fixed questions about direction and timing. It cannot supply flight data.
+Configure `TYPESAFE_API_KEY` and optionally `TYPESAFE_BASE_URL` in the Netlify Functions
+environment or use the provider credentials supplied by Netlify AI Gateway. Deploy the
+functions together using the relay command below. Keep keys out of the GitHub Pages files.
+
+The compact airport index comes from the public-domain [OurAirports dataset](https://ourairports.com/data/).
+To refresh it, download airports.csv from that page and run `python3 tools/airports.py /path/to/airports.csv`.
+The index includes airports with a three-letter IATA code and scheduled service.
 
 ## For the day you travel
 
@@ -62,8 +81,8 @@ Deploy the relay with `./nl deploy --prod --no-build --dir netlify/public --func
 python3 -m http.server 8787   # then open http://127.0.0.1:8787
 ```
 
-Any static host works for the site itself (GitHub Pages, Vercel, Netlify); the only server code is
-the live-position relay described above.
+Any static host works for the site itself (GitHub Pages, Vercel, Netlify); Netlify hosts the position relay
+and optional Jev interpreter.
 
 ## Data
 
@@ -77,7 +96,9 @@ such as AeroDataBox, FlightAware AeroAPI or Cirium, called through your own serv
 ## Checks
 
 ```sh
+node tools/check-search.mjs          # local parser, ranking and intent endpoint tests
 node tools/check-source.mjs FR2660   # adapter against the live feed
+node tools/check-flow.mjs            # simulated browser checks with the local server running
 node tools/shot.mjs                  # phone and desktop screenshots into .work/ (system Chromium)
 ```
 

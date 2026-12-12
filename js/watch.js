@@ -12,7 +12,6 @@ const all = () => store.get('watch', {});
 const save = w => store.set('watch', w);
 export const keyOf = f => `${f.number}|${dayKey(f.dep.sched, f.dep.tz)}|${f.dep.iata}`;
 export const isWatched = f => !!all()[keyOf(f)];
-export const watchedNumbers = () => new Set(Object.values(all()).map(w => w.n));
 
 const canNotify = () => 'Notification' in window && 'serviceWorker' in navigator;
 export const notifyPermission = () => (canNotify() ? Notification.permission : 'unsupported');
@@ -23,7 +22,7 @@ function snapshot(f) {
     state: f.state,
     gate: f.dep.gate ?? null,
     terminal: f.dep.terminal ?? null,
-    dep: f.dep.actual ?? f.dep.est ?? null,
+    dep: f.dep.actual ?? f.dep.est ?? f.dep.sched,
     belt: f.arr.belt ?? null,
     checked: Date.now(),
   };
@@ -42,7 +41,7 @@ function changes(a, b, f) {
     else if (b.state === 'diverted') out.push(f.divertedTo ? `Diverted to ${f.divertedTo}` : 'Diverted');
     else if (airborne(f) && !['airborne', 'departed'].includes(a.state)) out.push(`Took off at ${hm(f.dep.actual ?? Date.now() / 1000, f.dep.tz)}`);
     else if (b.state === 'landed') out.push(`Landed at ${hm(f.arr.actual, f.arr.tz)} in ${f.arr.city}`);
-  } else if (b.state === 'scheduled' && b.dep && a.dep && Math.abs(b.dep - a.dep) >= 5 * 60) {
+  } else if (b.state === 'scheduled' && f.dep.est && Math.abs(b.dep - (a.dep ?? f.dep.sched)) >= 5 * 60) {
     out.push(`Now departing ${hm(b.dep, f.dep.tz)} (${lateness(b.dep - f.dep.sched)})`);
   }
   if (b.belt && b.belt !== a.belt) out.push(`Bags on belt ${b.belt}`);
@@ -77,7 +76,7 @@ async function alertFor(f, lines) {
     const reg = await navigator.serviceWorker.ready;
     await reg.showNotification(title, {
       body,
-      tag: f.number,
+      tag: keyOf(f),
       renotify: true,
       icon: new URL('icons/icon-192.png', location.href).href,
       data: { url: new URL(url, location.href).href },
