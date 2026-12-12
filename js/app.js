@@ -73,7 +73,7 @@ document.addEventListener('click', e => {
 // original sentence or push a long description beyond the input limit.
 document.addEventListener('paste', e => {
   const input = e.target;
-  if (!input.matches('.js-flight-search input')) return;
+  if (!input.matches('.js-flight-search [name=q]')) return;
   const pasted = e.clipboardData?.getData('text/plain')?.trim();
   if (pasted && pasted === input.value.trim()) {
     e.preventDefault();
@@ -81,12 +81,19 @@ document.addEventListener('paste', e => {
   }
 });
 
-document.addEventListener('submit', e => {
+document.addEventListener('keydown', e => {
+  if (e.target.id === 'q-home' && e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    e.target.form.requestSubmit();
+  }
+});
+
+document.addEventListener('submit', async e => {
   const form = e.target;
   e.preventDefault();
   if (form.matches('.js-flight-search')) {
     const input = form.elements.q;
-    const text = input.value.trim();
+    const text = input.value.trim().replace(/\s+/g, ' ');
     if (text.length < 2) {
       input.setCustomValidity('Enter a flight number or describe your flight');
       form.reportValidity();
@@ -98,13 +105,59 @@ document.addEventListener('submit', e => {
       && !/^(?:at|to|by|in|for)\s+\d/i.test(text) && !/^(?:jet2|\d{1,2}[ap]m)$/i.test(text);
     go(direct ? `?flight=${number}` : `?find=${encodeURIComponent(text)}`);
   } else if (form.matches('.js-airport')) {
-    const code = clean(form.elements.ap.value);
-    if (!/^[A-Z]{3}$/.test(code)) { form.elements.ap.setCustomValidity('Use a 3-letter airport code, like ALC'); form.reportValidity(); return; }
+    const input = form.elements.ap;
+    const raw = input.value.trim();
+    const submit = form.querySelector('button');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    let code;
+    try {
+      const { airportCode, airports } = await import('./search.js?v=3');
+      const db = await airports();
+      if (!form.isConnected || input.value.trim() !== raw) return;
+      code = airportCode(db, input);
+      if (!code) return;
+    } catch {
+      if (!form.isConnected || input.value.trim() !== raw) return;
+      if (!/^[a-z]{3}$/i.test(raw)) {
+        input.setCustomValidity('Enter the three-letter airport code while city search is unavailable.');
+        input.reportValidity();
+        return;
+      }
+      code = raw.toUpperCase();
+    } finally { submit.disabled = false; }
     go(`?airport=${code}&board=${form.dataset.mode}`);
   }
 });
 
-document.addEventListener('input', e => e.target.setCustomValidity?.(''));
+document.addEventListener('input', async e => {
+  const input = e.target;
+  input.setCustomValidity?.('');
+  if (!input.matches('[data-airport]')) return;
+  const choices = document.getElementById(input.id + '-options');
+  choices.replaceChildren();
+  const value = input.value;
+  try {
+    const { airportOptions, airports } = await import('./search.js?v=3');
+    const options = airportOptions(await airports(), value);
+    if (input.isConnected && input.value === value) {
+      choices.replaceChildren(...options.filter(p => p.code !== value.trim().toUpperCase()).slice(0, 5).map(p => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        btn.textContent = p.code + ' · ' + p.name + ', ' + p.cc;
+        btn.setAttribute('aria-label', (input.labels[0]?.textContent.trim() || 'Airport') + ' ' + btn.textContent);
+        btn.onclick = () => {
+          input.value = p.code;
+          input.setCustomValidity('');
+          choices.replaceChildren();
+          input.focus();
+        };
+        return btn;
+      }));
+    }
+  } catch { /* Three-letter airport codes still work. */ }
+});
 addEventListener('popstate', e => {
   route();
   scrollTo(0, e.state?.scroll ?? 0);
@@ -124,8 +177,6 @@ function refreshDatalists() {
     ...store.get('recent', []).map(r => r.n),
     ...Object.values(store.get('watch', {})).map(w => w.n),
   ])].slice(0, 8));
-  const aps = store.get('airports', []);
-  setDatalist('airport-codes', aps.length ? aps.slice(0, 8) : ['ALC']);
 }
 
 // ---------- status
@@ -162,23 +213,25 @@ function remember(f) {
   store.set('recent', list.slice(0, 6));
 }
 
+// Watched flights stay above recent lookups, keyed by date and leg.
 function myFlightsHTML() {
-  const list = store.get('recent', []).slice(0, MY_MAX);
-  if (!list.length) {
-    return '';
-  }
-  return `<section class="mine" aria-labelledby="mine-title">
-    <h2 id="mine-title" class="mine-title">My flights</h2>
+  const watching = store.get('watch', {});
+  const watched = Object.values(watching).sort((a,b) => (a.date || '').localeCompare(b.date || ''))
+    .map(r => ({ ...r, r: r.route, watched: true }));
+  const recent = store.get('recent', []).filter(r =>
+    !watching[`${r.n}|${r.date}|${r.from}`]).slice(0, MY_MAX);
+  const group = (list, title) => !list.length ? '' : `<section class="mine">
+    <h2 class="mine-title">${title}</h2>
     <ul class="mine-list">${list.map(r => {
       const snap = readSnap(r.n);
-      return `<li data-n="${esc(r.n)}">${cardHTML(r, snap ? pick(snap.flights, r.date, r.from) : null)}</li>`;
+      return `<li data-n="${esc(r.n)}" data-watch="${r.watched ? esc(r.n + '|' + r.date + '|' + r.from) : ''}">${cardHTML(r, snap ? pick(snap.flights, r.date, r.from) : null)}</li>`;
     }).join('')}</ul>
   </section>`;
+  return group(watched, 'Flights with alerts') + group(recent, 'Recently viewed');
 }
 
-// One live card: what you'd glance at a departure screen for.
 function cardHTML(r, f) {
-  const forget = `<button class="mf-x" type="button" data-forget="${esc(r.n)}" aria-label="Remove ${esc(r.n)} from My flights">×</button>`;
+  const forget = r.watched ? '' : `<button class="mf-x" type="button" data-forget="${esc(r.n)}" aria-label="Remove ${esc(r.n)} from recently viewed">×</button>`;
   if (!f) {
     const query = new URLSearchParams({ flight: r.n });
     if (r.date) query.set('date', r.date);
@@ -205,7 +258,10 @@ async function loadCards(my, fresh) {
   const items = [...view.querySelectorAll('.mine-list li')];
   await Promise.all(items.map(async li => {
     const n = li.dataset.n;
-    const r = store.get('recent', []).find(x => x.n === n) ?? { n, r: '' };
+    const watched = store.get('watch', {})[li.dataset.watch];
+    const r = watched ? { ...watched, watched: true, r: watched.route }
+      : store.get('recent', []).find(x => x.n === n) ?? { n, r: '' };
+    if (li.dataset.watch && !watched) return;
     const giveUp = () => { // offline and nothing saved: say so instead of "Checking…" forever
       const note = li.querySelector('.mf small');
       if (my !== token || !li.isConnected || !note) return;
@@ -225,7 +281,9 @@ async function loadCards(my, fresh) {
             if (at > -1) { list[at] = r; store.set('recent', list); }
           }
           watch.observe(f);
+          const focused = li.contains(document.activeElement) && document.activeElement.tagName;
           li.innerHTML = cardHTML(r, f);
+          if (focused) li.querySelector(focused)?.focus({ preventScroll: true });
         }
         else giveUp();
       }
@@ -237,9 +295,10 @@ view.addEventListener('click', e => {
   const x = e.target.closest('[data-forget]');
   if (!x) return;
   store.set('recent', store.get('recent', []).filter(r => r.n !== x.dataset.forget));
-  const mine = x.closest('.mine');
+  const mine = x.closest('#my-flights');
   if (mine) {
-    mine.outerHTML = myFlightsHTML(); // re-slice so a stored 5th card can appear
+    mine.innerHTML = myFlightsHTML();
+    document.getElementById('q-home').focus({ preventScroll: true });
     loadCards(token, false);
   }
 });
@@ -248,7 +307,7 @@ view.addEventListener('click', e => {
 
 function jevSetting() {
   return `<label class="jev-setting"><input type="checkbox" data-jev ${store.get('autoJev', true) ? 'checked' : ''}>
-    <span>Auto Jev · Send unclear searches to TypeSafe</span></label>`;
+    <span>Send unclear searches to Jev by TypeSafe</span></label>`;
 }
 document.addEventListener('change', e => {
   if (e.target.matches('[data-jev]')) store.set('autoJev', e.target.checked);
@@ -258,11 +317,20 @@ topSetting.className = 'wrap top-setting';
 topSetting.innerHTML = jevSetting();
 topSearch.parentElement.after(topSetting);
 
+view.addEventListener('click', e => {
+  if (!e.target.closest('.clear-search')) return;
+  const input = view.querySelector('#q-home');
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+});
+
 function searchForm(value = '') {
   return `<form class="search search-big js-flight-search" role="search">
     <label class="sr-only" for="q-home">Flight number or description</label>
     ${icon('search')}
-    <input id="q-home" name="q" value="${esc(value)}" maxlength="160" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Flight number or route" list="flight-nums">
+    <textarea id="q-home" rows="1" name="q" maxlength="160" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Flight number or route">${esc(value)}</textarea>
+    <button type="button" aria-label="Clear search" class="clear-search">×</button>
     <button>Find</button>
   </form>${jevSetting()}`;
 }
@@ -270,15 +338,15 @@ function searchForm(value = '') {
 async function findView(text, params) {
   const my = token;
   document.title = 'Find a flight · Airside';
-  view.innerHTML = `<section class="hero">
+  view.innerHTML = `<section class="hero finder">
     <h1 class="hero-title">Find a flight</h1>${searchForm(text)}
-    <div id="matches" aria-live="polite"><p>Finding flights…</p></div>
+    <div id="matches"><p role="status">Finding flights…</p></div>
     <p class="search-help"><a data-nav href="./">Back to the airport board</a></p>
   </section>`;
   const target = view.querySelector('#matches');
   try {
-    const { showResults } = await import('./results.js?v=2');
-    if (my === token) await showResults(target, text, params, () => my === token, flightUrl);
+    const { showResults } = await import('./results.js?v=3');
+    if (my === token) await showResults(target, text, params, () => my === token, flightUrl, go);
   } catch {
     if (my === token) target.innerHTML = `<p>Couldn’t load flight search. Check your connection and try again, or enter a flight number.</p>`;
   }
@@ -289,10 +357,10 @@ function homeView(iata, mode) {
   document.title = 'Airside';
   view.innerHTML = `
     <section class="hero">
-      <h1 class="hero-title">Where’s my flight?</h1>
+      <h1 class="hero-title">Find your flight</h1>
       ${searchForm()}
       <p class="search-help">Try <a data-nav href="?flight=FR2660">FR2660</a> or <a data-nav href="?find=6am+to+Murcia">6am to Murcia</a></p>
-      ${myFlightsHTML()}
+      <div id="my-flights">${myFlightsHTML()}</div>
     </section>
     <section class="board" aria-labelledby="board-title">
       <div class="board-head">
@@ -302,9 +370,11 @@ function homeView(iata, mode) {
         </div>
         <form class="airport js-airport" data-mode="${mode}">
           <label for="ap">Airport</label>
-          <input id="ap" name="ap" value="${esc(iata)}" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" list="airport-codes">
+          <input id="ap" name="ap" type="search" data-airport required placeholder="City or code" value="${esc(iata)}" maxlength="65" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="ap-options">
           <button>Show</button>
         </form>
+        <div id="ap-options" class="airport-options">${store.get('airports', []).filter(c => c !== iata && /^[A-Z]{3}$/.test(c)).slice(0,3).map(c =>
+          `<a class="chip" data-nav href="?airport=${c}&board=${mode}">${c} ${mode}</a>`).join('')}</div>
       </div>
       <div class="board-tools">
         <nav class="seg" aria-label="Board">
@@ -636,9 +706,13 @@ function flightView(number, date, from) {
 
   // Alerts button: re-render in place so the button and the note update.
   view.onclick = async e => {
-    if (!e.target.closest('#watch') || !current || !last) return;
+    if (!current || !last) return;
+    if (!e.target.closest('#watch')) return;
     await watch.toggle(current);
-    if (my === token) render(last.flights, last.f, last.meta);
+    if (my === token) {
+      render(last.flights, last.f, last.meta);
+      view.querySelector('#watch')?.focus({ preventScroll: true });
+    }
   };
 
   // A saved copy shows instantly (and is all there is without signal).
@@ -703,6 +777,7 @@ function flightHTML(flights, f, meta = {}) {
     ${daysHTML(flights, f)}
     <section class="status tone-${s.tone}">
       <p class="status-main" aria-live="polite"><span class="dot"></span><strong>${s.label}</strong>${s.note ? `<span class="status-note">${esc(s.note)}</span>` : ''}</p>
+      ${!isFinal(f) && !airborne(f) && (f.dep.terminal || f.dep.gate) ? `<p class="gate-now">${[f.dep.terminal && 'Terminal ' + esc(f.dep.terminal), f.dep.gate && 'Gate ' + esc(f.dep.gate)].filter(Boolean).join(' · ')}</p>` : ''}
       <p class="status-detail">${s.detail}</p>
       <p class="status-meta" id="stamp">${longDate(f.dep.sched, f.dep.tz)} · ${updated}</p>
       ${watching ? `<p class="status-meta alert-note">${icon('bellOn')}You'll get an alert when the gate or terminal appears or changes, the departure time moves, at take-off and landing, if the flight is cancelled or diverted, and when the bag belt is assigned, while Airside is open${

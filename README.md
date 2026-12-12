@@ -3,8 +3,7 @@
 Live flight status and airport boards, without ads, trackers or a framework.
 Live at https://opennerdz.github.io/airside/ (GitHub Pages, deployed from `main`).
 
-Plain HTML, CSS and ES modules with no build step. The airport index and description search
-modules load only when someone searches without a flight number.
+Plain HTML, CSS and ES modules with no build step. The airport index loads on demand for a description search or airport lookup.
 
 - Fonts are self-hosted and subset to Latin-1 (Atkinson Hyperlegible Next as one variable file
   limited to weights 400–700, Barlow Semi Condensed 600 and 700). Licences are in `fonts/`.
@@ -26,11 +25,14 @@ modules load only when someone searches without a flight number.
 Try `?find=6am+to+Murcia`, “from Brum to Murcia tomorrow” or “landing in Manchester from Spain”.
 Airside checks the arrival board when only a destination is known. It compares scheduled
 departure times at the origin unless the search specifies landing or pickup. A precise time
-allows 90 minutes either way. Results are limited to published board pages. Check later
+allows 90 minutes either way. Upcoming results prioritise the first suitable travel day,
+then the closest local time. If the time window is empty, the app shows other times
+from the same route and date on the schedules it checked. Use **Edit search** to
+change the route, date, time and departure or arrival preference. Check later
 flights to keep searching. The number, origin and departure date travel together into tracking.
 
 Search descriptions appear in the page URL and browser history. The browser interprets common
-phrases locally. **Auto Jev** sends unresolved descriptions to TypeSafe via the Airside
+phrases locally. **Jev** sends unresolved descriptions to TypeSafe via the Airside
 Netlify function. Turn it off beneath the search box to keep interpretation local. The setting
 is saved on this device. Jev can classify direction, timing and, for nicknames or typos,
 select an airport from a limited list. Manual choices remain available when uncertain or offline.
@@ -45,8 +47,8 @@ The index includes airports with a three-letter IATA code and scheduled service.
 
 ## For the day you travel
 
-- **My flights:** flights you've looked up appear on the home page as live cards (status, time and
-  gate or bag belt). Up to four, each removable.
+- Flights with alerts appear first on the home page. Up to four other recent flights follow.
+  Each live card shows status, time and gate or baggage belt when available.
 - **Alerts:** "Alert me" on a flight page watches it for a gate appearing or changing, a new
   departure time, take-off, landing, cancellation or diversion, and the bag belt. Alerts show on the
   page and as phone notifications (through the service worker); status is checked every minute while

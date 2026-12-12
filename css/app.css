@@ -778,3 +778,77 @@ a.row:hover { background: color-mix(in srgb, var(--sign) 10%, var(--surface)); }
 .jev-setting input { margin: 0; width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
 .top-setting .jev-setting { margin: 0 0 4px auto; }
 .top-inner:not(:has(#top-search:focus-within)) + .top-setting:not(:focus-within) { display: none; }
+
+/* Flight finder */
+.finder { padding-block: 18px; }
+.finder .hero-title { font-size: 1.75rem; margin-bottom: 12px; }
+.jev-setting { line-height: 1.35; font-size: .82rem; }
+#matches { margin: 18px 0; }
+#matches .chip { min-height: 44px; align-items: center; padding: 8px 13px; }
+#matches .selected, #matches [aria-expanded=true] { color: var(--bg); background: var(--ink); }
+#matches .search-help .chip { background: none; color: var(--accent); text-decoration: underline; padding: 0; border: none; min-height: 0; }
+.criteria .search-help { margin: 10px 0; }
+#found { margin-top: 12px; }
+#found > .search-help:first-child { font-size: .85rem; }
+#found .chips { margin-bottom: 12px; }
+.match { position: relative; gap: 10px; }
+.match.best { border-color: var(--accent); }
+.best-label { justify-self: start; background: var(--sign); color: var(--sign-ink); padding: 3px 9px; border-radius: 6px; font-weight: 700; font-size: .85rem; }
+.trip-day { font-size: 1.08rem; }
+.match-action { justify-self: end; color: var(--accent); font-weight: 700; }
+#edit-trip { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: end; gap: 10px; margin-top: 14px; }
+#edit-trip label { font-size: .9rem; min-width: 0; font-weight: 600; }
+#edit-trip input, #edit-trip select, .airport input {
+  display: block; width: 100%; min-width: 0; min-height: 46px; font: 400 1rem var(--f-body);
+  padding: 8px; margin-top: 4px; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 10px; letter-spacing: normal; text-align: left; text-transform: none;
+}
+#edit-trip .ghost { justify-content: center; background: var(--sign); color: var(--sign-ink); min-height: 46px; font-weight: 700; }
+#date-note { grid-column: 1/-1; margin: 0; color: var(--muted); font-size: .86rem; }
+.airport { min-width: 0; max-width: 100%; }
+.airport input { width: 12rem; margin: 0; }
+.gate-now { margin: 10px 0 0; font-size: 1.15rem; font-weight: 700; }
+@media (min-width: 900px) {
+  .finder { padding-top: 32px; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 38px; align-items: start; }
+  .finder > * { grid-column: 1; }
+  .finder #matches { display: contents; }
+  .finder #matches > * { grid-column: 1; }
+  .finder #matches > #found { grid-column: 2; grid-row: 1/9; margin: 0; }
+  .finder #found > :first-child { margin-top: 0; }
+  .finder .search-big > .i { display: none; }
+  .finder .search-big button { padding-inline: 14px; }
+  .finder .criteria { margin-top: 16px; }
+}
+@media (max-width: 480px) {
+  .hero { padding-top: 20px; }
+  .finder .hero-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .finder .search-big > .i { display: none; }
+  #matches h2 { font-size: 1.25rem; }
+  .fl-actions { gap: 6px; }
+  .fl-actions .ghost { padding: 10px; font-size: .94rem; }
+  .fl-title { flex-basis: 165px; }
+  .status { padding: 14px; }
+}
+.search-big textarea {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink);
+  font: 400 1rem/1.35 var(--f-body); padding: 10px 0; field-sizing: content;
+  resize: none; max-height: 9rem; overflow-wrap: anywhere;
+}
+.search-big textarea::placeholder { color: var(--muted); }
+.search-big .clear-search {
+  padding: 0; min-height: 44px; min-width: 40px; font: 400 1.45rem/1 var(--f-body);
+  background: transparent; color: var(--muted);
+}
+.search-big textarea:placeholder-shown + .clear-search { display: none; }
+.search-big:has(textarea:not(:placeholder-shown)) > .i { display: none; }
+@media (min-width: 900px) {
+  .finder { grid-template-rows: repeat(7, max-content) 1fr; }
+}
+.airport-options:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1/-1; flex-basis: 100%; }
+.airport-options:empty { display: none; }
+.airport-options .chip { align-items: center; min-height: 44px; text-align: left; }
+#matches .criteria > .chips { gap: 6px; }
+#matches .criteria > .chips .chip { flex: 1 0 auto; padding-inline: 9px; justify-content: center; }
+@media (max-width: 400px) {
+  #matches .criteria > .chips .chip { flex: 1 0 42%; }
+}

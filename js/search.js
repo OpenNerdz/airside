@@ -5,7 +5,7 @@ import { dayKey, hm, offsetMin, nowS } from './format.js';
 const normal = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
   .replace(/[^\p{L}\d]+/gu, ' ').trim();
 const aliases = {
-  murcia: 'RMU', brum: 'BHX', heathrow: 'LHR', gatwick: 'LGW', stansted: 'STN',
+  rio: 'GIG SDU', murcia: 'RMU', brum: 'BHX', heathrow: 'LHR', gatwick: 'LGW', stansted: 'STN',
   luton: 'LTN', 'london city': 'LCY', london: 'LHR LGW STN LTN LCY SEN YXU',
   majorca: 'PMI', mallorca: 'PMI', palma: 'PMI', tenerife: 'TFS TFN',
   'tenerife south': 'TFS', 'tenerife north': 'TFN', 'gran canaria': 'LPA',
@@ -184,7 +184,7 @@ function localDay(day, tz, now) {
   return date.toISOString().slice(0, 10);
 }
 
-export function rank(rows, query, now = nowS()) {
+export function rank(rows, query, now = nowS(), outside = false) {
   const matches = new Map();
   for (const f of rows) {
     if (['from','to'].some(k => {
@@ -200,11 +200,16 @@ export function rank(rows, query, now = nowS()) {
     const [h, m] = hm(side.sched, side.tz).split(':').map(Number);
     const diff = Math.abs(h * 60 + m - (query.minute ?? h * 60 + m));
     const distance = Math.min(diff, 1440 - diff);
-    if (distance > (query.radius ?? 0)) continue;
+    if ((distance > (query.radius ?? 0)) !== outside) continue;
     const id = [f.number, f.dep.sched, f.dep.iata, f.arr.iata].join('/');
-    matches.set(id, { f, distance, at: side.sched });
+    const date = dayKey(side.sched, side.tz);
+    const finished = query.arrival ? f.arr.actual : f.dep.actual;
+    const inactive = !day && (finished || side.sched < now || ['canceled','diverted'].includes(f.state));
+    matches.set(id, { f, distance, at: side.sched, date, inactive: !!inactive });
   }
-  return [...matches.values()].sort((a,b) => a.distance - b.distance || a.at - b.at);
+  // An earlier travel day wins over a closer clock time on a later day.
+  return [...matches.values()].sort((a,b) => a.inactive - b.inactive ||
+    a.date.localeCompare(b.date) || a.distance - b.distance || a.at - b.at);
 }
 
 // Search the destination's arrivals when the origin is unknown. The time in
@@ -219,6 +224,7 @@ export async function search(query, active, getBoard = board) {
   let first = await getBoard(code, mode, { from });
   if (!first?.airport) throw Error('No board');
   const airport = first.airport;
+  const nearby = first.rows;
   const date = localDay(query.day, airport.tz, now);
   const sameSide = useArrivals === query.arrival;
   if (date || (sameSide && query.minute != null)) {
@@ -234,7 +240,12 @@ export async function search(query, active, getBoard = board) {
   }
   const rows = [...first.rows];
   let page = 1;
-  const results = () => ({ matches: rank(rows, query, now), more: page < first.pages, airport, mode });
+  const results = () => {
+    const matches = rank(rows, query, now);
+    const alternatives = !matches.length && query.minute != null
+      ? rank([...nearby, ...rows], query, now, true).slice(0, 3) : [];
+    return { matches, alternatives, more: page < first.pages, airport, mode };
+  };
   const next = async () => {
     const r = await getBoard(code, mode, { from, page: page + 1, details: false, airport });
     rows.push(...r.rows);
@@ -243,4 +254,29 @@ export async function search(query, active, getBoard = board) {
   };
   while (active() && page < Math.min(3, first.pages) && !results().matches.length) await next();
   return { ...results(), next };
+}
+
+// Use the same local names and aliases for the board picker and route editor.
+export function airportOptions(db, value) {
+  const key = normal(value);
+  if (!key) return [];
+  const codes = new Set(db.names.get(key));
+  for (const [name, list] of db.names) {
+    if (codes.size >= 10) break;
+    if (name.startsWith(key)) for (const code of list) codes.add(code);
+  }
+  return [...codes].map(code => db.places.get(code)).slice(0, 10);
+}
+
+export function airportCode(db, input) {
+  const value = input.value.trim();
+  const codes = db.names.get(normal(value));
+  const code = db.places.has(value.toUpperCase()) ? value.toUpperCase()
+    : codes?.size === 1 ? [...codes][0] : '';
+  if (!code && value) {
+    input.setCustomValidity(codes?.size ? 'Choose one of the suggested airports.' : 'Check the city or enter the airport code.');
+    input.reportValidity();
+    return null;
+  }
+  return code;
 }

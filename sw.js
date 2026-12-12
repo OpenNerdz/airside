@@ -6,8 +6,9 @@
 // Flight data isn't cached here; the page keeps its own last copy.
 const CACHE = 'airside-v2';
 const SHELL = [
-  './', 'css/app.css',
-  'js/app.js?v=2', 'js/flight.js', 'js/watch.js', 'js/fr24.js', 'js/format.js', 'js/icons.js', 'js/adsb.js',
+  './', 'css/app.css?v=3',
+  'js/results.js?v=3', 'js/search.js?v=3',
+  'js/app.js?v=3', 'js/flight.js', 'js/watch.js', 'js/fr24.js', 'js/format.js', 'js/icons.js', 'js/adsb.js',
   'fonts/atkinson-hyperlegible-next.woff2', 'fonts/barlow-semi-condensed-600.woff2', 'fonts/barlow-semi-condensed-700.woff2',
   'favicon.svg', 'manifest.webmanifest', 'icons/icon-192.png',
 ];

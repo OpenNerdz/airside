@@ -1,7 +1,7 @@
 // Offline search and intent tests. No paid service calls or secrets.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { indexAirports, parse, rank, search } from '../js/search.js';
+import { airportOptions, indexAirports, parse, rank, search } from '../js/search.js';
 import intent from '../netlify/functions/intent.mjs';
 
 const db = indexAirports(JSON.parse(readFileSync(new URL('../data/airports.json', import.meta.url))));
@@ -55,6 +55,16 @@ assert.equal(rank(rows, query('Ryanair landing in Murcia at 9:40am'), dep - 60)[
 assert.equal(rank(rows, query('from MAN to Murcia'), dep - 60).length, 0);
 assert.equal(rank(rows, query('to Murcia on 2030-07-21'), dep - 60).length, 0);
 assert.equal(rank(rows, query('to Murcia on 2030-07-20 at 06:00'), dep - 60).length, 2);
+const differentDays = [flight('FR11', 86400), flight('FR22', 600), flight('FR33', 1800)];
+assert.deepEqual(rank(differentDays, example, dep - 3600).map(m => m.f.number), ['FR22', 'FR33', 'FR11']);
+assert.equal(airportOptions(db, 'bradford')[0].code, 'LBA');
+const late = query('from BHX to RMU 2030-07-20 at 3am');
+const other = await search(late, () => true, async () => ({
+  airport: { iata: 'BHX', tz: 'Europe/London' }, pages: 1,
+  rows: [...differentDays, { ...flight('WRONG'), arr: { iata: 'ALC' } }],
+}));
+assert.equal(other.matches.length, 0);
+assert.deepEqual(other.alternatives.map(m => m.f.number), ['FR22','FR33']);
 const checked = [];
 const first = await search(example, () => true, async (code, mode, { page = 1 }) => {
   assert.equal(code, 'RMU');

@@ -1,16 +1,20 @@
-import { airports, parse, search } from './search.js?v=2';
+import { airports, parse, search } from './search.js?v=3';
 import { esc, statusOf, store } from './flight.js';
 import { hm, dayLabel, shortDay } from './format.js';
 
-function matchHTML({ f }, url) {
+function matchHTML({ f }, url, best = false) {
   const status = statusOf(f);
+  const day = dayLabel(f.dep.sched, f.dep.tz);
+
   const end = place => `<span class="match-end"><strong>${hm(place.sched, place.tz)} ${esc(place.iata)}</strong>
-    <small>${esc(place.city || place.name)} · ${place.sched ? shortDay(place.sched, place.tz) : 'Time unknown'}</small></span>`;
-  return `<a class="match" href="${esc(url(f))}" data-nav>
+    <small>${place.sched ? shortDay(place.sched, place.tz) : 'Time unknown'}</small></span>`;
+  return `<a class="match${best ? ' best' : ''}" href="${esc(url(f))}" data-nav>
+    ${best ? '<span class="best-label">Best match</span>' : ''}
     <span class="match-head"><span><b class="mf-num">${esc(f.number)}</b> ${esc(f.airline?.name)}</span>
       <span class="tone-${status.tone}"><span class="dot"></span> ${status.label}</span></span>
+    <b class="trip-day">${day} · ${esc(f.dep.city || f.dep.iata)} → ${esc(f.arr.city || f.arr.iata)}</b>
     <span class="match-route">${end(f.dep)}<span aria-hidden="true">→</span>${end(f.arr)}</span>
-    <span class="match-head"><small>${dayLabel(f.dep.sched, f.dep.tz)} departure</small><b>Track flight →</b></span>
+    <span class="match-action">Track flight <span aria-hidden="true">→</span></span>
   </a>`;
 }
 
@@ -77,11 +81,17 @@ async function assist(root, text, q, db, params, active) {
   return applied;
 }
 
-export async function showResults(root, text, params, active, url) {
+export async function showResults(root, text, params, active, url, go) {
   const db = await airports();
   if (!active()) return;
   const q = parse(text, db);
   if (['today','tomorrow'].includes(params.get('day'))) q.day = params.get('day');
+  if (params.get('day') === 'any') delete q.day;
+  if (params.get('time') === 'any') {
+    delete q.minute;
+    delete q.hour;
+    delete q.part;
+  }
   const link = (label, patch) => {
     const p = new URLSearchParams(params);
     for (const [key, value] of Object.entries(patch)) p.set(key, value);
@@ -156,27 +166,89 @@ export async function showResults(root, text, params, active, url) {
     return code;
   };
   const time = q.part || (q.minute != null ? [Math.floor(q.minute / 60), q.minute % 60].map(v => String(v).padStart(2,'0')).join(':') : '');
-  const summary = [q.from && 'From ' + region(q.from), q.to && 'To ' + region(q.to), q.day ? q.day[0].toUpperCase() + q.day.slice(1) : 'Upcoming',
+  const displayDay = q.day ? q.day[0].toUpperCase() + q.day.slice(1) : 'Upcoming';
+  const summary = [q.from && 'From ' + region(q.from), q.to && 'To ' + region(q.to), displayDay,
     q.airline, time && (q.arrival ? 'Landing ' : 'Departing ') + time].filter(Boolean).join(' · ');
-  root.innerHTML = `<h2>${esc(summary)}</h2>
+  const isoDay = /^\d{4}-\d{2}-\d{2}$/.test(q.day) ? q.day : '';
+  const field = (name, label) => {
+    const hit = q[name];
+    return `<label>${label}<input type="search" data-airport id="city-${name}" name="${name}" aria-controls="city-${name}-options"
+      autocomplete="off" value="${esc(hit?.country ? hit.key : hit?.codes[0])}" placeholder="City or code" maxlength="45"></label>`;
+  };
+  const dayLink = d => d === q.day ? `<span class="chip selected" aria-current="true">${displayDay}</span>`
+    : link(d === 'today' ? 'Today' : 'Tomorrow', { day: d });
+  root.innerHTML = `<div class="criteria">
+    <h2>${esc(summary)}</h2>
     ${assisted ? `<p class="search-help">Jev interpreted your search. ${link('Choose manually', { manual: 1 })}</p>` : ''}
-    <p class="search-help">Scheduled times in each airport’s local time${time && !q.part ? ' · within 90 minutes' : ''}</p>
-    <div class="chips">${time ? link(q.arrival ? 'Use departure time' : 'Use arrival time', { event: q.arrival ? 'departure' : 'arrival' }) : ''}
-      ${['today','tomorrow'].filter(d => d !== q.day).map(d => link(d === 'today' ? 'Today' : 'Tomorrow', { day: d })).join('')}</div>
-    <div id="found"><p>Checking live schedules…</p></div>`;
+    <div class="chips">${q.day ? link('Any day', { day: 'any' }) : '<span class="chip selected" aria-current="true">Any day</span>'}${dayLink('today')}${dayLink('tomorrow')}
+      <button class="chip" type="button" aria-expanded="false" aria-controls="edit-trip" id="edit-search">Edit search</button>
+    </div>
+    <form id="edit-trip" hidden>
+      ${field('from','From')}${field('to','To')}
+      <div id="city-from-options" class="airport-options"></div>
+      <div id="city-to-options" class="airport-options"></div>
+      <label>Date<input type="date" name="date" value="${isoDay}" aria-describedby="date-note"></label>
+      <label>Time<input type="time" name="clock" value="${q.part ? '' : time}"></label>
+      <p id="date-note">${isoDay ? 'Clear the date for any upcoming day.' : 'Blank date keeps “' + esc(displayDay) + '”.'}${q.part ? ' Blank time keeps ' + esc(q.part) + '. ' + link('Clear time', { time: 'any' }) : ''}</p>
+      <label>Time refers to<select name="when"><option value="departure">Departure</option>
+        <option value="arrival" ${q.arrival ? 'selected' : ''}>Arrival</option></select></label>
+      <button class="ghost">Apply changes</button>
+    </form>
+    <p class="search-help">Local times${time && !q.part ? ' · within 90 minutes' : ''}${time ? ' · ' + link(q.arrival ? 'Use departure time' : 'Use arrival time', { event: q.arrival ? 'departure' : 'arrival' }) : ''}</p>
+    </div><div id="found"><p role="status">Checking live schedules…</p></div>`;
+  const edit = root.querySelector('#edit-trip');
+  const toggle = root.querySelector('#edit-search');
+  toggle.onclick = () => {
+    edit.hidden = !edit.hidden;
+    toggle.setAttribute('aria-expanded', String(!edit.hidden));
+  };
+  edit.onsubmit = e => {
+    e.preventDefault();
+    const input = edit.elements;
+    const read = side => input[side].value.trim();
+    const from = read('from');
+    const to = read('to');
+    if (from.toLowerCase() === to.toLowerCase()) {
+      input.to.setCustomValidity(from ? 'Choose a different destination.' : 'Add a departure or arrival airport.');
+      input.to.reportValidity();
+      return;
+    }
+    const day = input.date.value || (isoDay ? '' : q.day);
+    const revised = [q.airline, from && 'from ' + from, to && 'to ' + to, day,
+      input.when.value === 'arrival' && 'landing', input.clock.value || q.part].filter(Boolean).join(' ');
+    go('?find=' + encodeURIComponent(revised));
+  };
+  edit.oninput = () => edit.elements.to.setCustomValidity('');
+  edit.onkeydown = e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      toggle.click();
+      toggle.focus();
+    }
+  };
   const found = root.querySelector('#found');
-  const draw = ({ matches, more, airport, mode }, next) => {
+  const draw = ({ matches, alternatives, more, airport, mode }, next) => {
     if (!active()) return;
-    found.innerHTML = matches.length ? `<p class="search-help">${matches.length} matching flight${matches.length === 1 ? '' : 's'} · ${time ? 'Closest time first' : 'Earliest first'}</p>
-      ${matches.map(m => matchHTML(m, url)).join('')}`
-      : '<p>No matches on the schedules checked. Try another day or remove the time.</p>';
+    const top = matches[0];
+    const highlight = q.minute != null && top && !top.inactive && top.at >= Date.now() / 1000 && !['canceled','diverted'].includes(top.f.state);
+    found.innerHTML = matches.length ? `<p role="status" class="search-help" tabindex="-1">${matches.length} matching flight${matches.length === 1 ? '' : 's'} · ${q.day && q.minute != null ? 'Closest time first' : 'Earliest day first'}</p>
+      ${matches.map((m,i) => matchHTML(m, url, highlight && i === 0)).join('')}`
+      : `<p role="status" tabindex="-1">${alternatives.length ? 'No matches in that time window. Here are other scheduled times.' : 'No matches on the schedules checked.'}</p>
+        ${time ? `<div class="chips">${link('Show all times', { time: 'any' })}</div>` : ''}
+        ${alternatives.map(m => matchHTML(m, url)).join('')}`;
     if (more) {
       found.insertAdjacentHTML('beforeend', '<button class="more">Check later flights</button>');
-      found.querySelector('button').onclick = async e => {
+      found.querySelector('.more').onclick = async e => {
         const btn = e.currentTarget;
         btn.disabled = true;
         btn.textContent = 'Checking…';
-        try { draw(await next(), next); }
+        try {
+          const seen = new Set([...found.querySelectorAll('.match')].map(a => a.href));
+          draw(await next(), next);
+          if (!active()) return;
+          const added = [...found.querySelectorAll('.match')].find(a => !seen.has(a.href));
+          (added || found.querySelector('.more') || found.querySelector('[role=status]')).focus();
+        }
         catch { btn.disabled = false; btn.textContent = 'Couldn’t load later flights · Retry'; }
       };
     }
@@ -186,6 +258,6 @@ export async function showResults(root, text, params, active, url) {
     const result = await search(q, active);
     draw(result, result.next);
   } catch {
-    if (active()) found.innerHTML = '<p>Couldn’t check live schedules. Try again or search by flight number.</p>';
+    if (active()) found.innerHTML = `<p>Couldn’t check live schedules.</p>${link('Try again', {})}`;
   }
 }
