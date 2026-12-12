@@ -105,7 +105,16 @@ export async function showResults(root, text, params, active, url) {
   if (q.from?.codes[0] && q.from.codes[0] === q.to?.codes[0]) {
     return ask('Choose different departure and arrival airports.');
   }
-  const region = hit => hit?.country ? hit.key : hit?.codes[0];
+  const region = hit => {
+    if (hit.country) return hit.key;
+    const code = hit.codes[0];
+    const place = db.places.get(code);
+    // Show the resolved name when a search uses a different local name.
+    if (hit.key && hit.key !== code.toLowerCase() && hit.key !== place.city.toLowerCase()) {
+      return place.name + ' (' + code + ')';
+    }
+    return code;
+  };
   const time = q.part || (q.minute != null ? [Math.floor(q.minute / 60), q.minute % 60].map(v => String(v).padStart(2,'0')).join(':') : '');
   const summary = [q.from && 'From ' + region(q.from), q.to && 'To ' + region(q.to), q.day ? q.day[0].toUpperCase() + q.day.slice(1) : 'Upcoming',
     q.airline, time && (q.arrival ? 'Landing ' : 'Departing ') + time].filter(Boolean).join(' · ');

@@ -9,7 +9,9 @@ const aliases = {
   luton: 'LTN', 'london city': 'LCY', london: 'LHR LGW STN LTN LCY SEN YXU',
   majorca: 'PMI', mallorca: 'PMI', palma: 'PMI', tenerife: 'TFS TFN',
   'tenerife south': 'TFS', 'tenerife north': 'TFN', 'gran canaria': 'LPA',
-  lanzarote: 'ACE', fuerteventura: 'FUE', 'east midlands': 'EMA', 'leeds bradford': 'LBA',
+  lanzarote: 'ACE', fuerteventura: 'FUE', 'east midlands': 'EMA',
+  bradford: 'LBA', 'leeds bradford': 'LBA', 'bradford uk': 'LBA',
+  'bradford pennsylvania': 'BFD', 'bradford pa': 'BFD', 'bradford usa': 'BFD', 'bradford us': 'BFD',
   belfast: 'BFS BHD', 'new york': 'JFK LGA EWR', paris: 'CDG ORY BVA',
   'newcastle upon tyne': 'NCL', 'costa del sol': 'AGP', 'glasgow prestwick': 'PIK',
 };
