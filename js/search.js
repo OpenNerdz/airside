@@ -165,7 +165,7 @@ export function parse(text, db) {
     else result.unsure = h;
   }
   if ((tokens.includes('from') && !result.from) || (tokens.includes('to') && !result.to)) {
-    result.missing = result.from ? 'to' : 'from';
+    result.missing = tokens.includes('from') && !result.from ? 'from' : 'to';
   }
   return result;
 }

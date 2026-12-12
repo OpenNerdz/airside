@@ -30,9 +30,11 @@ allows 90 minutes either way. Results are limited to published board pages. Chec
 flights to keep searching. The number, origin and departure date travel together into tracking.
 
 Search descriptions appear in the page URL and browser history. The browser interprets common
-phrases locally. For an unclear direction, **Ask Jev** sends the description to the Airside
-Netlify function and TypeSafe only on request. Manual choices work without that service.
-The function asks two fixed questions about direction and timing. It cannot supply flight data.
+phrases locally. **Auto Jev** sends unresolved descriptions to TypeSafe via the Airside
+Netlify function. Turn it off beneath the search box to keep interpretation local. The setting
+is saved on this device. Jev can classify direction, timing and, for nicknames or typos,
+select an airport from a limited list. Manual choices remain available when uncertain or offline.
+Flight data always comes from the schedule provider.
 Configure `TYPESAFE_API_KEY` and optionally `TYPESAFE_BASE_URL` in the Netlify Functions
 environment or use the provider credentials supplied by Netlify AI Gateway. Deploy the
 functions together using the relay command below. Keep keys out of the GitHub Pages files.

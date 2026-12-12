@@ -770,3 +770,11 @@ a.row:hover { background: color-mix(in srgb, var(--sign) 10%, var(--surface)); }
   .match-head { flex-wrap: wrap; }
 }
 @media (max-width: 380px) { .search-big > .i { display: none; } }
+
+.jev-setting {
+  display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 36px;
+  margin-top: 6px; color: var(--muted); font-size: .875rem; cursor: pointer;
+}
+.jev-setting input { margin: 0; width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
+.top-setting .jev-setting { margin: 0 0 4px auto; }
+.top-inner:not(:has(#top-search:focus-within)) + .top-setting:not(:focus-within) { display: none; }

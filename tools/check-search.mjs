@@ -63,8 +63,8 @@ assert.deepEqual(checked, [1,2,3]);
 assert.equal(first.more, true);
 assert.equal((await first.next()).matches.length, 2);
 
-const request = (text, origin = 'http://localhost:8787') => new Request('https://example.com/api/intent', {
-  method: 'POST', headers: { origin }, body: JSON.stringify({ text, questions: { bogus: 'ignored' } }),
+const request = (text, origin = 'http://localhost:8787', extra = {}) => new Request('https://example.com/api/intent', {
+  method: 'POST', headers: { origin }, body: JSON.stringify({ text, ...extra, questions: { bogus: 'ignored' } }),
 });
 globalThis.Netlify = { env: { get: () => undefined } };
 assert.equal((await intent(request('query', 'https://example.org'))).status, 403);
@@ -78,4 +78,11 @@ globalThis.fetch = async (url, options) => {
     time: { choice: 'arrival', confidence: .5 } } });
 };
 assert.deepEqual(await (await intent(request('Murcia'))).json(), { direction: 'from', time: 'unclear' });
+const airportRequest = codes => request('from Manc', undefined, { airport: 'from', codes });
+assert.equal((await intent(airportRequest(['bad code']))).status, 400);
+globalThis.fetch = async () => Response.json({ answers: { airport: { choice: 'MAN', confidence: .95 } } });
+assert.equal((await (await intent(airportRequest())).json()).airport, 'MAN');
+assert.equal((await (await intent(airportRequest(['LBA']))).json()).airport, 'unclear');
+globalThis.fetch = async () => Response.json({ answers: { airport: { choice: 'MAN', confidence: .78 } } });
+assert.equal((await (await intent(airportRequest())).json()).airport, 'unclear');
 console.log('Passed airport, time, ranking, pagination and Jev boundary checks.');

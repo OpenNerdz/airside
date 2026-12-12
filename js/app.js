@@ -43,6 +43,8 @@ function route() {
   const q = new URLSearchParams(location.search);
   const flight = clean(q.get('flight'));
   topSearch.hidden = !flight;
+  topSetting.hidden = !flight;
+  topSetting.querySelector('input').checked = store.get('autoJev', true);
   refreshDatalists();
   if (flight) return flightView(flight, q.get('date'), clean(q.get('from')));
   const description = q.get('find')?.trim().slice(0, 160);
@@ -232,13 +234,25 @@ view.addEventListener('click', e => {
 
 // ---------- home: search + airport board
 
+function jevSetting() {
+  return `<label class="jev-setting"><input type="checkbox" data-jev ${store.get('autoJev', true) ? 'checked' : ''}>
+    <span>Auto Jev · Send unclear searches to TypeSafe</span></label>`;
+}
+document.addEventListener('change', e => {
+  if (e.target.matches('[data-jev]')) store.set('autoJev', e.target.checked);
+});
+const topSetting = document.createElement('div');
+topSetting.className = 'wrap top-setting';
+topSetting.innerHTML = jevSetting();
+topSearch.parentElement.after(topSetting);
+
 function searchForm(value = '') {
   return `<form class="search search-big js-flight-search" role="search">
     <label class="sr-only" for="q-home">Flight number or description</label>
     ${icon('search')}
     <input id="q-home" name="q" value="${esc(value)}" maxlength="160" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Flight number or route" list="flight-nums">
     <button>Find</button>
-  </form>`;
+  </form>${jevSetting()}`;
 }
 
 async function findView(text, params) {

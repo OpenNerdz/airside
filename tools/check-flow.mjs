@@ -84,16 +84,49 @@ try {
   assert.equal(lists - before, 1);
   // Search descriptions take a separate path from flight numbers.
   await page.setViewportSize({ width: 320, height: 740 });
-  await page.goto(base + '?find=getting+on+the+plane+in+Murcia+at+6am');
-  await page.route('https://airside-live.netlify.app/api/intent', route => route.fulfill({ status: 503 }));
-  await page.click('#interpret');
-  await page.getByText('Please choose the direction above.').waitFor();
-  await page.unroute('https://airside-live.netlify.app/api/intent');
-  await page.route('https://airside-live.netlify.app/api/intent', route =>
-    route.fulfill({ json: { direction: 'from', time: 'departure' } }));
+  const intentUrl = 'https://airside-live.netlify.app/api/intent';
+  const unclear = base + '?find=getting+on+the+plane+in+Murcia+at+6am';
+  let calls = 0;
+  await page.route(intentUrl, route => {
+    calls++;
+    return route.fulfill({ status: 503 });
+  });
+  await page.goto(unclear);
+  await page.getByText('Which way are you flying?').waitFor();
+  assert.equal(calls, 1);
+  await page.unroute(intentUrl);
+  await page.route(intentUrl, route => {
+    calls++;
+    const { text } = route.request().postDataJSON();
+    const json = text === 'Murcia' ? { direction: 'unclear' } :
+      text === 'from Manc' ? { airport: 'MAN' } : { direction: 'from', time: 'departure' };
+    return route.fulfill({ json });
+  });
   await page.reload();
-  await page.click('#interpret');
-  await page.getByText('Departure time · from MURCIA').waitFor();
+  await page.waitForSelector('#found');
+  assert.match(await page.innerText('#matches h2'), /From .*RMU/);
+  await page.getByText('Choose manually').click();
+  await page.getByText('To MURCIA').click();
+  await page.waitForSelector('#found');
+  assert.match(await page.innerText('#matches h2'), /To .*RMU/);
+  assert.equal(calls, 2);
+  await page.goto(base + '?find=Murcia');
+  await page.getByText('Which way are you flying?').waitFor();
+  await page.fill('#q-home', 'from Manc');
+  await page.press('#q-home', 'Enter');
+  await page.waitForSelector('#found');
+  assert.match(await page.innerText('#matches h2'), /Manchester .*MAN/);
+  assert.equal(calls, 4);
+  await page.fill('#q-home', 'from Bradford');
+  await page.press('#q-home', 'Enter');
+  await page.waitForSelector('#found');
+  assert.match(await page.innerText('#matches h2'), /Leeds Bradford/);
+  assert.equal(calls, 4);
+  await page.uncheck('.hero [data-jev]');
+  await page.goto(unclear);
+  await page.getByText('Which way are you flying?').waitFor();
+  assert.equal(calls, 4);
+  await page.check('.hero [data-jev]');
   await page.fill('#q-home', 'from Alicante to Manchester at six');
   await page.press('#q-home', 'Enter');
   await page.getByText('6 am', { exact: true }).click();
