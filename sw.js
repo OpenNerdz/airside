@@ -7,7 +7,7 @@
 const CACHE = 'airside-v2';
 const SHELL = [
   './', 'css/app.css',
-  'js/app.js', 'js/flight.js', 'js/watch.js', 'js/fr24.js', 'js/format.js', 'js/icons.js', 'js/adsb.js',
+  'js/app.js?v=2', 'js/flight.js', 'js/watch.js', 'js/fr24.js', 'js/format.js', 'js/icons.js', 'js/adsb.js',
   'fonts/atkinson-hyperlegible-next.woff2', 'fonts/barlow-semi-condensed-600.woff2', 'fonts/barlow-semi-condensed-700.woff2',
   'favicon.svg', 'manifest.webmanifest', 'icons/icon-192.png',
 ];
@@ -16,7 +16,7 @@ const TIMEOUT = 4000; // airport wifi can hang; fall back to the cache instead o
 self.addEventListener('install', e => {
   // Per-file so one bad fetch can't stop the worker installing (offline + alerts ride on it).
   e.waitUntil(caches.open(CACHE)
-    .then(c => Promise.allSettled(SHELL.map(u => c.add(u))))
+    .then(c => Promise.allSettled(SHELL.map(u => c.add(new Request(u, { cache: 'reload' })))))
     .then(() => self.skipWaiting()));
 });
 
@@ -35,7 +35,9 @@ self.addEventListener('fetch', e => {
     const cached = () => cache.match(isPage ? './' : req, { ignoreSearch: isPage });
     try {
       const res = await Promise.race([
-        fetch(req),
+        // Revalidate code on navigation even within the host's HTTP cache TTL.
+        // The Cache Storage fallback still works when the network is down.
+        fetch(req, isPage || req.destination === 'script' ? { cache: 'no-cache' } : {}),
         new Promise((_, reject) => setTimeout(() => reject(new Error('slow network')), TIMEOUT)),
       ]);
       if (res.ok) cache.put(isPage ? './' : req, res.clone());

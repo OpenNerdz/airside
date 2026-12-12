@@ -69,6 +69,18 @@ document.addEventListener('click', e => {
   go(a.getAttribute('href'));
 });
 
+// A second paste into an already populated search box should not split the
+// original sentence or push a long description beyond the input limit.
+document.addEventListener('paste', e => {
+  const input = e.target;
+  if (!input.matches('.js-flight-search input')) return;
+  const pasted = e.clipboardData?.getData('text/plain')?.trim();
+  if (pasted && pasted === input.value.trim()) {
+    e.preventDefault();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+});
+
 document.addEventListener('submit', e => {
   const form = e.target;
   e.preventDefault();
@@ -265,7 +277,7 @@ async function findView(text, params) {
   </section>`;
   const target = view.querySelector('#matches');
   try {
-    const { showResults } = await import('./results.js');
+    const { showResults } = await import('./results.js?v=2');
     if (my === token) await showResults(target, text, params, () => my === token, flightUrl);
   } catch {
     if (my === token) target.innerHTML = `<p>Couldn’t load flight search. Check your connection and try again, or enter a flight number.</p>`;

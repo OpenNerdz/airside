@@ -122,6 +122,19 @@ try {
   await page.waitForSelector('#found');
   assert.match(await page.innerText('#matches h2'), /Leeds Bradford/);
   assert.equal(calls, 4);
+  const routeText = 'flying from bradford to alicante around 6am what flight is it?';
+  await page.fill('#q-home', routeText);
+  assert.equal(await page.locator('#q-home').evaluate(input => {
+    input.setSelectionRange(3, 3);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', input.value);
+    return input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }), false);
+  await page.fill('#q-home', routeText.slice(0,3) + routeText + routeText.slice(3));
+  await page.press('#q-home', 'Enter');
+  await page.waitForSelector('#found');
+  assert.match(await page.innerText('#matches h2'), /Leeds Bradford .*LBA.*To ALC.*06:00/);
+  assert.equal(calls, 4);
   await page.uncheck('.hero [data-jev]');
   await page.goto(unclear);
   await page.getByText('Which way are you flying?').waitFor();

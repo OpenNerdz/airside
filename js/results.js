@@ -1,4 +1,4 @@
-import { airports, parse, search } from './search.js';
+import { airports, parse, search } from './search.js?v=2';
 import { esc, statusOf, store } from './flight.js';
 import { hm, dayLabel, shortDay } from './format.js';
 

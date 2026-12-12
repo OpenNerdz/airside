@@ -137,7 +137,11 @@ export function parse(text, db) {
       const key = tokens.slice(i, i + n).join(' ');
       const codes = db.names.get(key), country = db.countries.get(key);
       if (!codes && !country) continue;
-      hits.push({ key, codes: [...(codes ?? [])], country: codes ? null : country, side });
+      // A repeated route (including a paste inside the original text) is still
+      // one journey. Keep different airports and opposite directions distinct.
+      const duplicate = hits.some(h => h.side === side && (h.key === key ||
+        (codes?.size === 1 && h.codes.length === 1 && codes.has(h.codes[0]))));
+      if (!duplicate) hits.push({ key, codes: [...(codes ?? [])], country: codes ? null : country, side });
       side = null;
       i += n - 1;
       break;

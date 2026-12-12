@@ -13,6 +13,17 @@ assert.equal(example.arrival, false);
 for (const place of ['Bradford', 'Bradford Airport', 'Leeds', 'Leeds Bradford', 'Leeds-Bradford']) {
   assert.deepEqual(query('from ' + place).from.codes, ['LBA']);
 }
+const bradford = 'flying from bradford to alicante around 6am what flight is it?';
+const splitPaste = bradford.slice(0, 3) + bradford + bradford.slice(3);
+for (const text of [bradford, splitPaste, bradford + ' ' + bradford, bradford + ' from LBA to ALC']) {
+  const trip = query(text);
+  assert.equal(trip.hits.length, 2);
+  assert.deepEqual(trip.from.codes, ['LBA']);
+  assert.deepEqual(trip.to.codes, ['ALC']);
+  assert.equal(trip.minute, 360);
+}
+assert.equal(query('from Bradford to Alicante via Manchester').hits.length, 3);
+assert.equal(query('from Bradford to Bradford').hits.length, 2);
 assert.deepEqual(query('6am from bradford to Murcia').from.codes, ['LBA']);
 assert.deepEqual(query('from Alicante to Bradford').to.codes, ['LBA']);
 for (const place of ['BFD', 'Bradford Regional', 'Bradford PA', 'Bradford USA', 'Bradford Pennsylvania']) {
@@ -31,14 +42,6 @@ assert.equal(query('arriving at 12am in Murcia').minute, 0);
 assert.equal(query('from RMU at 25:40').invalid, true);
 assert.equal(query('Getting on the plane in Murcia at 6am').unsure.key, 'murcia');
 assert.equal(query('to RMU from XYZ').missing, 'from');
-for (const place of ['Bradford', 'Bradford Airport', 'Leeds', 'Leeds Bradford', 'Leeds-Bradford']) {
-  assert.deepEqual(query('from ' + place).from.codes, ['LBA']);
-}
-assert.deepEqual(query('6am from bradford to Murcia').from.codes, ['LBA']);
-assert.deepEqual(query('from Alicante to Bradford').to.codes, ['LBA']);
-for (const place of ['BFD', 'Bradford Regional', 'Bradford PA', 'Bradford USA', 'Bradford Pennsylvania']) {
-  assert.deepEqual(query('from ' + place).from.codes, ['BFD']);
-}
 assert.equal(query('from Brum to Murcia at 6 on 20 July 2030').day, '2030-07-20');
 assert.equal(query('ALC MAN').to.codes[0], 'MAN');
 const dep = Date.parse('2030-07-20T05:00:00Z') / 1000; // 06:00 in Birmingham
